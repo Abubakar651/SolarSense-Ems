@@ -17,22 +17,34 @@ from collections.abc import Iterator
 from fastapi import Request
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
 
 
 def create_db_engine(database_url: str) -> Engine:
     if database_url.startswith("sqlite"):
-        # One shared connection so an in-memory database survives across sessions (tests, local runs).
-        engine = create_engine(
-            database_url,
-            connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
-        )
+        is_memory = database_url.endswith(":memory:") or "mode=memory" in database_url
+        if is_memory:
+            # One shared connection so an in-memory database survives across sessions (tests).
+            engine = create_engine(
+                database_url,
+                connect_args={"check_same_thread": False},
+                poolclass=StaticPool,
+            )
+        else:
+            # File-backed SQLite: isolate connections per request/thread so concurrent workers never interleave cursors.
+            engine = create_engine(
+                database_url,
+                connect_args={"check_same_thread": False, "timeout": 30.0},
+                poolclass=NullPool,
+            )
 
         @event.listens_for(engine, "connect")
         def _enable_sqlite_foreign_keys(dbapi_conn, _record) -> None:  # type: ignore[no-untyped-def]
             cursor = dbapi_conn.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA busy_timeout=5000")
+            if not is_memory:
+                cursor.execute("PRAGMA journal_mode=WAL")
             cursor.close()
 
         return engine

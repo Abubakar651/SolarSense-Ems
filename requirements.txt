@@ -65,3 +65,6 @@ psycopg[binary]>=3.3.9
 pyjwt>=2.15.1
 bcrypt>=5.0.0
 email-validator>=2.4.0
+goodwe @ git+https://github.com/marcelblijleven/goodwe.git@1e4b042b6b18c6ac061b599f2f6712e380c4eb32
+pyOpenSSL>=24.0.0
+opencv-python-headless>=4.10.0

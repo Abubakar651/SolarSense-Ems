@@ -14,12 +14,33 @@ import pytest
 from src.api.db.models import Base, Site, User
 from src.api.deps import CurrentUser, get_current_user
 from src.api.main import app
+from src.api.user_site import STATION_CODE
+
+
+def _set_user(station_code: str | None) -> uuid.UUID:
+    Base.metadata.create_all(app.state.engine)
+    user_id = uuid.uuid4()
+    with app.state.session_factory() as session:
+        session.add(User(id=user_id, email=f"{user_id}@example.com", password_hash="x", name="Owner"))
+        session.add(Site(
+            user_id=user_id, name="Home", address="904-A Johar Town", city="Lahore",
+            pv_kwp=Decimal("7.02"), battery_kwh=Decimal("5.12"),
+            inverter_make="GoodWe", inverter_serial="9010KESC253L0146",
+            tariff_category="TOU_A1B", prosumer_regime="GRANDFATHERED_NET_METERING",
+            sanctioned_load_kw=Decimal("10"), station_code=station_code,
+        ))
+        session.commit()
+    app.dependency_overrides[get_current_user] = lambda: CurrentUser(id=user_id, token_version=0)
+    return user_id
 
 
 @pytest.fixture(scope="module")
 def client():
     with TestClient(app) as test_client:
+        Base.metadata.drop_all(app.state.engine)
+        _set_user(STATION_CODE)
         yield test_client
+        app.dependency_overrides.pop(get_current_user, None)
 
 
 def test_root_endpoint(client):
@@ -197,41 +218,45 @@ def test_vision_samples_and_inspect_endpoints(client):
     assert len(samples_data["classes"]) == 5
     assert samples_data["total_samples"] > 0
 
-    Base.metadata.create_all(app.state.engine)
-    user_id = uuid.uuid4()
-    with app.state.session_factory() as session:
-        session.add(User(id=user_id, email=f"{user_id}@example.com", password_hash="x", name="Owner"))
-        session.add(Site(
-            user_id=user_id, name="Home", address="904-A Johar Town", city="Lahore",
-            pv_kwp=Decimal("7.02"), battery_kwh=Decimal("5.12"),
-            inverter_make="GoodWe", inverter_serial="9010KESC253L0146",
-            tariff_category="TOU_A1B", prosumer_regime="GRANDFATHERED_NET_METERING",
-            sanctioned_load_kw=Decimal("10"),
-        ))
-        session.commit()
+    first_sample_path = samples_data["samples"][0]["sample_path"]
+    inspect_res = client.post(
+        "/api/vision/inspect",
+        json={"sample_path": first_sample_path, "use_tta": False, "days_until_rain": 7},
+    )
+    assert inspect_res.status_code == 200
+    diag = inspect_res.json()
+    assert diag["condition"] in ("clean", "dusty", "bird_drop", "electrical_damage", "physical_damage")
+    assert 0.0 <= diag["confidence"] <= 1.0
+    assert len(diag["all_probabilities"]) == 5
+    assert diag["wash_cost_pkr"] == pytest.approx(1500.0)
 
-    app.dependency_overrides[get_current_user] = lambda: CurrentUser(id=user_id, token_version=0)
+    # Path traversal and sibling-directory prefix bypass checks
+    bad_res = client.post(
+        "/api/vision/inspect",
+        json={"sample_path": "../../etc/passwd", "use_tta": False},
+    )
+    assert bad_res.status_code == 400
+    sibling_res = client.post(
+        "/api/vision/inspect",
+        json={"sample_path": "../data_other/secret.jpg", "use_tta": False},
+    )
+    assert sibling_res.status_code == 400
+
+
+def test_v1_station_routes_reject_non_station_site(client):
+    prev_override = app.dependency_overrides.get(get_current_user)
+    _set_user(None)
     try:
-        first_sample_path = samples_data["samples"][0]["sample_path"]
-        inspect_res = client.post(
-            "/api/vision/inspect",
-            json={"sample_path": first_sample_path, "use_tta": False, "days_until_rain": 7},
-        )
-        assert inspect_res.status_code == 200
-        diag = inspect_res.json()
-        assert diag["condition"] in ("clean", "dusty", "bird_drop", "electrical_damage", "physical_damage")
-        assert 0.0 <= diag["confidence"] <= 1.0
-        assert len(diag["all_probabilities"]) == 5
-        assert diag["wash_cost_pkr"] == pytest.approx(1500.0)
-
-        # Path traversal protection check
-        bad_res = client.post(
-            "/api/vision/inspect",
-            json={"sample_path": "../../etc/passwd", "use_tta": False},
-        )
-        assert bad_res.status_code == 400
+        assert client.get("/api/window?date=2025-07-17").status_code == 403
+        assert client.post("/api/optimize", json={"date_str": "2025-07-17"}).status_code == 403
+        assert client.get("/api/backtest/stream?start_date=2025-07-01&days=1").status_code == 403
+        assert client.get("/api/soiling/status?date=2026-10-07").status_code == 403
+        assert client.post("/api/agent/advisory", json={"date_str": "2026-07-01"}).status_code == 403
     finally:
-        app.dependency_overrides.pop(get_current_user, None)
+        if prev_override is not None:
+            app.dependency_overrides[get_current_user] = prev_override
+        else:
+            app.dependency_overrides.pop(get_current_user, None)
 
 
 def test_agent_advisory_endpoint(client):

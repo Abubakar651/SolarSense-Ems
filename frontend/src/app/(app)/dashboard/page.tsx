@@ -25,8 +25,8 @@ export default async function DashboardPage() {
   const title = `${greetingForHour(hourInKarachi(new Date()))}, ${firstName(user.name)}`;
   const ready = planResult.status === 'ready';
   const plan = ready ? planResult.plan : zeroDayPlan();
-  // A replayed sample day has no matching inverter; only a live, ready plan reads the inverter.
-  const initialReading = ready && !plan.isSample ? await inverter.getLive() : null;
+  // A replayed sample day has no matching live inverter; real sites still fetch live readings while collecting/unavailable.
+  const initialReading = !plan.isSample ? await inverter.getLive() : null;
 
   return (
     <section data-route="dashboard">

@@ -36,18 +36,22 @@ export function todayFromReading(data: InverterLive, isSample: boolean): TodayEn
 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
-/** Hourly kW averages sum to kWh. Export is the solar left after the home and the battery, as on the dashboard. */
+/** Hourly kW averages sum to kWh. Respects anti-islanding export/outage arrays when provided. */
 export function todayFromPlan(plan: DayPlan): TodayEnergy {
-  const exported = plan.solar.map((solar, hour) =>
-    Math.max(0, solar - (plan.load[hour] as number) - (plan.charge[hour] as number)),
-  );
+  const exported = plan.solar.map((solar, hour) => {
+    if (plan.export) return plan.export[hour] as number;
+    if ((plan.outageFlags?.[hour] ?? 0) === 1) return 0;
+    return Math.max(0, solar - (plan.load[hour] as number) - (plan.charge[hour] as number));
+  });
   return {
     basis: plan.isSample ? 'recorded' : 'forecast',
     generationKwh: sum(plan.solar),
     consumptionKwh: sum(plan.load),
     importKwh: sum(plan.grid),
     exportKwh: sum(exported),
-    battery: null,
+    battery: plan.discharge
+      ? { chargedKwh: sum(plan.charge), dischargedKwh: sum(plan.discharge) }
+      : null,
   };
 }
 

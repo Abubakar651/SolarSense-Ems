@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readyData } from '@/lib/history';
-import { savingsMock } from '@/services/repositories/savings/savings.mock';
+import { buildSavings, savingsMock } from '@/services/repositories/savings/savings.mock';
 import { savingsSummary } from './view-model';
 
 const data = readyData(await savingsMock.getSavings());
@@ -32,5 +32,15 @@ describe('savingsSummary', () => {
   it('covers the 30 recorded days up to 7 Oct 2026 for the month view', () => {
     expect(data.month.values).toHaveLength(30);
     expect(data.month.values.every((v) => v > 0)).toBe(true);
+  });
+
+  it('guards division by zero when current month loadKwh is 0', () => {
+    const empty = buildSavings(
+      [],
+      [{ month: '2026-12', pvKwh: 0, loadKwh: 0, purchasedKwh: 0, soldKwh: 0 }],
+      '2026-12-10',
+      { selfConsumedPkrPerKwh: 34.53, exportPkrPerKwh: 25.32 },
+    );
+    expect(empty.currentMonth.selfPoweredPct).toBe(0);
   });
 });

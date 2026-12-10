@@ -29,7 +29,7 @@ from src.api.telemetry_history import outage_events
 from src.api.user_site import UserSite, load_user_site
 from src.api.account_schemas import NOTIFICATION_DEFAULTS, AlertOut
 from src.api.db.models import Alert, NotificationPref
-from src.api.db.session import get_db, get_read_db
+from src.api.db.session import get_db
 from src.api.deps import CurrentUser, get_current_user, get_now
 from src.data_engineering.feature_store import PKT_TZ
 from src.forecast.live_forecast import WeatherUnavailable
@@ -39,7 +39,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/alerts", tags=["Alerts"])
 
 DbSession = Annotated[Session, Depends(get_db)]
-ReadSession = Annotated[Session, Depends(get_read_db)]
 Me = Annotated[CurrentUser, Depends(get_current_user)]
 Now = Annotated[datetime, Depends(get_now)]
 
@@ -200,28 +199,43 @@ class _StoredAlertIds:
             self._ids.setdefault(user_id, set()).update(stored)
 
 
-_stored = _StoredAlertIds()
+_cache_init_lock = threading.Lock()
+
+
+def _stored_cache(app_state: Any) -> _StoredAlertIds:
+    """Returns the app-scoped _StoredAlertIds instance so state never leaks across app lifecycles."""
+    cache = getattr(app_state, "stored_alert_ids", None)
+    if cache is None:
+        with _cache_init_lock:
+            cache = getattr(app_state, "stored_alert_ids", None)
+            if cache is None:
+                cache = _StoredAlertIds()
+                app_state.stored_alert_ids = cache
+    return cache
 
 
 @router.get("", response_model=list[AlertOut])
 def list_alerts(
     request: Request,
-    session: ReadSession,
     current: Me,
     now: Now,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
 ) -> list[AlertOut]:
     """Newest first."""
     site = load_user_site(request.app.state.read_session_factory, current.id)
-    candidates = _candidates(request.app.state, current.id, site, _enabled_in_app(session, current.id), now)
-    new = _stored.unseen(current.id, candidates)
+    with request.app.state.read_session_factory() as read_session:
+        enabled = _enabled_in_app(read_session, current.id)
+    candidates = _candidates(request.app.state, current.id, site, enabled, now)
+    stored = _stored_cache(request.app.state)
+    new = stored.unseen(current.id, candidates)
     if new:
         with request.app.state.session_factory() as write_session:
             _store(write_session, current.id, new)
-        _stored.remember(current.id, new)
-    rows = session.scalars(
-        select(Alert).where(Alert.user_id == current.id).order_by(Alert.created_at.desc()).limit(limit)
-    )
+        stored.remember(current.id, new)
+    with request.app.state.read_session_factory() as read_session:
+        rows = read_session.scalars(
+            select(Alert).where(Alert.user_id == current.id).order_by(Alert.created_at.desc()).limit(limit)
+        ).all()
     return [
         AlertOut(id=a.id, severity=a.severity, title=a.title, detail=a.detail, created_at=a.created_at, read=a.read_at is not None)  # type: ignore[arg-type]
         for a in rows

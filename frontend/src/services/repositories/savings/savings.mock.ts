@@ -81,7 +81,7 @@ function currentMonth(
       purchasedKwh * rates.selfConsumedPkrPerKwh - soldKwh * rates.exportPkrPerKwh,
     ),
     withoutSolarPkr: Math.round(loadKwh * rates.selfConsumedPkrPerKwh),
-    selfPoweredPct: Math.round(((loadKwh - purchasedKwh) / loadKwh) * 100),
+    selfPoweredPct: loadKwh > 0 ? Math.round(((loadKwh - purchasedKwh) / loadKwh) * 100) : 0,
   };
 }
 

@@ -119,6 +119,35 @@ export interface SettingsUpdate {
   notifications: { key: NotificationKey; in_app: boolean; email: boolean }[];
 }
 
+/** Client-side check matching account_schemas.py bounds before calling PUT /api/settings. */
+export function validateSettingsValues(values: SettingsValues): string | null {
+  const str = (key: string) => String(values[key] ?? '').trim();
+  const num = (key: string) => Number(str(key));
+
+  if (!str('p-name')) return 'Enter your name.';
+  if (!str('s-name')) return 'Enter a site name.';
+  if (!str('s-city')) return 'Enter your city.';
+  if (!str('s-addr')) return 'Enter your site address.';
+
+  const pv = num('s-pv');
+  if (!Number.isFinite(pv) || pv < 0.5 || pv > 2000) {
+    return 'Enter a solar capacity between 0.5 and 2000 kWp.';
+  }
+  const bat = num('s-bat');
+  if (!Number.isFinite(bat) || bat < 1 || bat > 5000) {
+    return 'Enter a battery capacity between 1 and 5000 kWh.';
+  }
+  const load = num('t-load');
+  if (!Number.isFinite(load) || load < 0.1 || load > 1000) {
+    return 'Enter a sanctioned load between 0.1 and 1000 kW.';
+  }
+  const reserve = num('reserve');
+  if (!Number.isInteger(reserve) || reserve < 15 || reserve > 100) {
+    return 'Reserve must be a whole percentage between 15 and 100.';
+  }
+  return null;
+}
+
 /** The whole form, as the API expects it on Save. Number fields are sent as numbers. */
 export function toSettingsUpdate(
   values: SettingsValues,

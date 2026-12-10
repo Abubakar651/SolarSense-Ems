@@ -76,6 +76,28 @@ class GoodWeLiveTelemetryDTO:
     inverter_temp_radiator_c: float
 
 
+def _first_float(data: Dict[str, Any], keys: tuple[str, ...], default: float = 0.0) -> float:
+    """Returns the first non-None numeric sensor value across candidate register keys."""
+    for key in keys:
+        val = data.get(key)
+        if val is None:
+            continue
+        try:
+            return float(val)
+        except (TypeError, ValueError):
+            continue
+    return default
+
+
+def _first_str(data: Dict[str, Any], keys: tuple[str, ...], default: str) -> str:
+    """Returns the first non-None stripped string value across candidate register keys."""
+    for key in keys:
+        val = data.get(key)
+        if val is not None:
+            return str(val).strip()
+    return default
+
+
 class GoodWeLiveReader:
     """Async client managing local DTLS sessions with GoodWe hybrid inverter."""
 
@@ -115,13 +137,13 @@ class GoodWeLiveReader:
             data: Dict[str, Any] = await inv.read_runtime_data()
 
         now = datetime.now(_TZ).isoformat()
-        
+
         # Grid connection analysis
-        v_grid = float(data.get("vgrid", data.get("on_grid_l1_voltage", 0.0)))
-        f_grid = float(data.get("fgrid", data.get("on_grid_l1_frequency", 0.0)))
-        grid_mode = str(data.get("grid_mode_label", data.get("grid_mode", "Unknown"))).strip()
-        errors = str(data.get("errors", "")).strip()
-        work_mode = str(data.get("work_mode_label", data.get("work_mode", "Unknown"))).strip()
+        v_grid = _first_float(data, ("vgrid", "on_grid_l1_voltage"), 0.0)
+        f_grid = _first_float(data, ("fgrid", "on_grid_l1_frequency"), 0.0)
+        grid_mode = _first_str(data, ("grid_mode_label", "grid_mode"), "Unknown")
+        errors = _first_str(data, ("errors",), "")
+        work_mode = _first_str(data, ("work_mode_label", "work_mode"), "Unknown")
 
         # Outage physics: utility loss, 0V, or off-grid operation
         is_blackout = (
@@ -133,40 +155,47 @@ class GoodWeLiveReader:
         )
         is_grid_connected = not is_blackout
 
-        # Battery power convention: positive = charging, negative = discharging
-        raw_bat_power = float(data.get("pbattery1", 0.0))
-        bat_mode = str(data.get("battery_mode_label", data.get("battery_mode", "Standby"))).strip()
-        if "Discharge" in bat_mode and raw_bat_power > 0:
-            bat_power = -raw_bat_power
-        elif "Charge" in bat_mode and raw_bat_power < 0:
-            bat_power = abs(raw_bat_power)
+        # Battery power & current convention: positive = charging, negative = discharging.
+        # GoodWe ET registers (pbattery1, ibattery1) report + = discharge, - = charge natively,
+        # while mode labels distinguish "Discharge" / "To be discharged" vs "Charge" / "To be charged".
+        raw_bat_power = _first_float(data, ("pbattery1",), 0.0)
+        raw_bat_current = _first_float(data, ("ibattery1",), 0.0)
+        bat_mode = _first_str(data, ("battery_mode_label", "battery_mode"), "Standby")
+        mode_l = bat_mode.lower()
+        if "discharg" in mode_l:
+            bat_power = -abs(raw_bat_power) + 0.0
+            bat_current = -abs(raw_bat_current) + 0.0
+        elif "charg" in mode_l:
+            bat_power = abs(raw_bat_power) + 0.0
+            bat_current = abs(raw_bat_current) + 0.0
         else:
-            bat_power = raw_bat_power
+            bat_power = (-raw_bat_power) + 0.0
+            bat_current = (-raw_bat_current) + 0.0
 
         # Active grid power: meter or inverter active power
-        p_active = float(data.get("meter_active_power_total", data.get("active_power_total", data.get("active_power", 0.0))))
+        p_active = _first_float(data, ("meter_active_power_total", "active_power_total", "active_power"), 0.0)
 
         return GoodWeLiveTelemetryDTO(
             timestamp_iso=now,
             model_name=str(inv.model_name or "GW6000ES20"),
             serial_number=str(inv.serial_number or "9010KESC253L0146"),
-            
+
             # Battery
-            battery_soc_pct=float(data.get("battery_soc", 0.0)),
-            battery_soh_pct=float(data.get("battery_soh", 100.0)),
-            battery_voltage_v=float(data.get("vbattery1", 0.0)),
-            battery_current_a=float(data.get("ibattery1", 0.0)),
+            battery_soc_pct=_first_float(data, ("battery_soc",), 0.0),
+            battery_soh_pct=_first_float(data, ("battery_soh",), 100.0),
+            battery_voltage_v=_first_float(data, ("vbattery1",), 0.0),
+            battery_current_a=bat_current,
             battery_power_w=bat_power,
             battery_mode=bat_mode,
-            battery_temp_c=float(data.get("battery_temperature", 0.0)),
-            
+            battery_temp_c=_first_float(data, ("battery_temperature",), 0.0),
+
             # Solar
-            pv1_voltage_v=float(data.get("vpv1", 0.0)),
-            pv1_power_w=float(data.get("ppv1", 0.0)),
-            pv2_voltage_v=float(data.get("vpv2", 0.0)),
-            pv2_power_w=float(data.get("ppv2", 0.0)),
-            total_pv_power_w=float(data.get("ppv", 0.0)),
-            
+            pv1_voltage_v=_first_float(data, ("vpv1",), 0.0),
+            pv1_power_w=_first_float(data, ("ppv1",), 0.0),
+            pv2_voltage_v=_first_float(data, ("vpv2",), 0.0),
+            pv2_power_w=_first_float(data, ("ppv2",), 0.0),
+            total_pv_power_w=_first_float(data, ("ppv",), 0.0),
+
             # Grid
             grid_voltage_v=v_grid,
             grid_frequency_hz=f_grid,
@@ -174,24 +203,24 @@ class GoodWeLiveReader:
             grid_mode=grid_mode,
             is_grid_connected=is_grid_connected,
             is_blackout=is_blackout,
-            
+
             # Load & Backup
-            house_consumption_w=float(data.get("house_consumption", data.get("load_p1", 0.0))),
-            backup_voltage_v=float(data.get("backup_v1", data.get("vbackup1", 0.0))),
-            backup_power_w=float(data.get("backup_ptotal", data.get("pbackup1", 0.0))),
+            house_consumption_w=_first_float(data, ("house_consumption", "load_p1"), 0.0),
+            backup_voltage_v=_first_float(data, ("backup_v1", "vbackup1"), 0.0),
+            backup_power_w=_first_float(data, ("backup_ptotal", "pbackup1"), 0.0),
             work_mode=work_mode,
-            
+
             # Daily cumulative balances
-            today_pv_kwh=float(data.get("e_day", 0.0)),
-            today_export_kwh=float(data.get("e_day_exp", 0.0)),
-            today_import_kwh=float(data.get("e_day_imp", 0.0)),
-            today_load_kwh=float(data.get("e_load_day", 0.0)),
-            today_battery_charge_kwh=float(data.get("e_bat_charge_day", 0.0)),
-            today_battery_discharge_kwh=float(data.get("e_bat_discharge_day", 0.0)),
-            
+            today_pv_kwh=_first_float(data, ("e_day",), 0.0),
+            today_export_kwh=_first_float(data, ("e_day_exp",), 0.0),
+            today_import_kwh=_first_float(data, ("e_day_imp",), 0.0),
+            today_load_kwh=_first_float(data, ("e_load_day",), 0.0),
+            today_battery_charge_kwh=_first_float(data, ("e_bat_charge_day",), 0.0),
+            today_battery_discharge_kwh=_first_float(data, ("e_bat_discharge_day",), 0.0),
+
             # Thermals
-            inverter_temp_air_c=float(data.get("temperature_air", 0.0)),
-            inverter_temp_radiator_c=float(data.get("temperature_radiator", 0.0)),
+            inverter_temp_air_c=_first_float(data, ("temperature_air",), 0.0),
+            inverter_temp_radiator_c=_first_float(data, ("temperature_radiator", "temperature"), 0.0),
         )
 
 

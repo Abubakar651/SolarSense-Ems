@@ -3,6 +3,7 @@ export type Rule =
   | { kind: 'checked' }
   | { kind: 'email' }
   | { kind: 'min'; length: number }
+  | { kind: 'maxBytes'; bytes: number }
   | { kind: 'match'; otherId: string }
   | { kind: 'num'; lo: number; hi: number };
 
@@ -11,6 +12,7 @@ export const rules = {
   checked: (): Rule => ({ kind: 'checked' }),
   email: (): Rule => ({ kind: 'email' }),
   min: (length: number): Rule => ({ kind: 'min', length }),
+  maxBytes: (bytes: number): Rule => ({ kind: 'maxBytes', bytes }),
   match: (otherId: string): Rule => ({ kind: 'match', otherId }),
   num: (lo: number, hi: number): Rule => ({ kind: 'num', lo, hi }),
 };
@@ -46,6 +48,9 @@ export function validateValue(
     }
     if (rule.kind === 'min' && value.length < rule.length) {
       return `Use at least ${rule.length} characters (you have ${value.length}).`;
+    }
+    if (rule.kind === 'maxBytes' && new TextEncoder().encode(value).length > rule.bytes) {
+      return `Use at most ${rule.bytes} bytes (about ${rule.bytes} characters).`;
     }
     if (rule.kind === 'match' && value !== valueOf(rule.otherId)) {
       return "The two passwords don't match. Re-enter them.";

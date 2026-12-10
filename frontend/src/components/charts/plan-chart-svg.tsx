@@ -62,11 +62,11 @@ export const PlanChartStatic = memo(function PlanChartStatic({
       <text x={hourEdge(peakStartHour + 2)} y={m.t + 12} textAnchor="middle" className="em pri">
         Peak
       </text>
-      {[0, 3, 6].map((v) => (
+      {[...layout.solarTicks].map((v) => (
         <g key={`kw-${v}`}>
           <line className="gridline" x1={m.l} x2={w - m.r} y1={ySolar(v)} y2={ySolar(v)} />
           <text x={m.l - 8} y={ySolar(v) + 4} textAnchor="end">
-            {`${v}${v === 6 ? ' kW' : ''}`}
+            {`${v}${v === layout.solarMax ? ' kW' : ''}`}
           </text>
         </g>
       ))}

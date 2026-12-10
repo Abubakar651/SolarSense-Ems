@@ -75,14 +75,20 @@ export function toDayCurve(dto: DayCurveDto): DayCurve | null {
 export function curveFromPlan(plan: DayPlan): DayCurve {
   const points: CurvePoint[] = plan.solar.map((pvKw, hour) => {
     const change = hour === 0 ? 0 : (plan.soc[hour] as number) - (plan.soc[hour - 1] as number);
+    const batteryKw = plan.discharge
+      ? (plan.charge[hour] as number) - (plan.discharge[hour] as number) + 0
+      : (change / 100) * plan.batteryCapacityKwh + 0;
+    const exportKw = plan.export
+      ? (plan.export[hour] as number)
+      : (plan.outageFlags?.[hour] ?? 0) === 1
+        ? 0
+        : Math.max(0, pvKw - (plan.load[hour] as number) - (plan.charge[hour] as number));
     return {
       time: `${String(hour).padStart(2, '0')}:00`,
       pvKw,
       loadKw: plan.load[hour] as number,
-      batteryKw: (change / 100) * plan.batteryCapacityKwh + 0,
-      gridKw:
-        -(plan.grid[hour] as number) +
-        Math.max(0, pvKw - (plan.load[hour] as number) - (plan.charge[hour] as number)),
+      batteryKw,
+      gridKw: -(plan.grid[hour] as number) + exportKw,
       socPct: plan.soc[hour] as number,
     };
   });

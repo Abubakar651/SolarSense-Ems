@@ -1,9 +1,11 @@
+import { todayFromPlan } from '@/features/energy/today';
 import { readyPlan } from '@/lib/history';
 import { describe, expect, it } from 'vitest';
 import { energyMock } from '@/services/repositories/energy/energy.mock';
+import { curveFromPlan } from '@/services/repositories/energy/day-curve';
 import { inverterMock } from '@/services/repositories/inverter/inverter.mock';
 import type { InverterLive, InverterReading } from '@/types/domain/inverter';
-import { dashboardSnapshot, forecastNote } from './view-model';
+import { dashboardSnapshot, dayFacts, forecastNote } from './view-model';
 
 const plan = readyPlan(await energyMock.getDayPlan());
 const at = (hour: number, minute = 0) => dashboardSnapshot(plan, { hour, minute });
@@ -110,8 +112,32 @@ describe('dashboardSnapshot with the inverter', () => {
       { hour: 20, minute: 0 },
       reading({ batteryPowerW: -1500 }),
     );
+    expect(snap.dischargeKw).toBe(1.5);
     expect(snap.batterySub).toBe('Powering your home at 1.5 kW');
     expect(snap.flowSummary).toContain('the battery supplying 1.5 kW');
+  });
+
+  it('respects anti-islanding export and outage arrays across snapshot, facts, today, and curve', () => {
+    const islandedPlan = {
+      ...plan,
+      solar: plan.solar.map((_, h) => (h === 12 ? 4.0 : 0)),
+      load: plan.load.map((_, h) => (h === 12 ? 1.0 : 0)),
+      charge: plan.charge.map(() => 0),
+      discharge: plan.solar.map((_, h) => (h === 20 ? 1.2 : 0)),
+      grid: plan.grid.map(() => 0),
+      export: plan.solar.map(() => 0),
+      outageFlags: plan.solar.map((_, h) => (h === 12 ? 1 : 0)),
+    };
+    const snap = dashboardSnapshot(islandedPlan, { hour: 12, minute: 0 });
+    expect(snap.exportKw).toBe(0);
+    expect(dashboardSnapshot(islandedPlan, { hour: 20, minute: 0 }).dischargeKw).toBe(1.2);
+    expect(dayFacts(islandedPlan).savedTodayPkr).toBeCloseTo(34.53, 2);
+    const today = todayFromPlan(islandedPlan);
+    expect(today.exportKwh).toBe(0);
+    expect(today.battery).toEqual({ chargedKwh: 0, dischargedKwh: 1.2 });
+    const curve = curveFromPlan(islandedPlan);
+    expect(curve.points[12]?.gridKw).toBe(0);
+    expect(curve.points[20]?.batteryKw).toBe(-1.2);
   });
 
   it('sizes the backup from the measured level and usage', () => {

@@ -25,6 +25,15 @@ interface InspectDto {
 /** About 8 MB of image once base64-encoded; the API refuses anything larger. */
 const MAX_DATA_URL_CHARS = 11_000_000;
 
+const VISION_TIMEOUT_MS = 30_000;
+const PRESERVED_VISION_ERRORS = new Set([
+  'validation_error',
+  'not_authenticated',
+  'site_not_found',
+  'rate_limited',
+  'api_unreachable',
+]);
+
 /** Sends a photo (as a data: URL) to the inspection model. Null in the mock demo, which has no model. */
 export async function inspectPanelPhotoAction(
   dataUrl: unknown,
@@ -36,11 +45,12 @@ export async function inspectPanelPhotoAction(
     apiFetch<InspectDto>('/api/vision/inspect', {
       method: 'POST',
       body: { base64_image: image, use_tta: true },
+      timeoutMs: VISION_TIMEOUT_MS,
     }),
   );
   if (!result.ok) {
-    // The model weights are not on every server; any server-side failure means "not available".
-    return result.code === 'validation_error' ? result : fail('vision_unavailable');
+    // Preserve auth/network/validation errors; collapse missing weights / model failures to vision_unavailable.
+    return PRESERVED_VISION_ERRORS.has(result.code) ? result : fail('vision_unavailable');
   }
   const dto = result.data;
   return ok({

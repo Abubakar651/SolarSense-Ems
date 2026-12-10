@@ -49,6 +49,15 @@ function toPlan(
     soc: dto.soc_kwh.slice(1).map((kwh) => Math.round((kwh / capacity) * 100)),
     grid: dto.p_grid_import_kw,
     charge: dto.p_ch_kw,
+    discharge: dto.p_dis_kw,
+    export: dto.p_grid_export_kw,
+    curtail: dto.p_curtail_kw,
+    outageFlags: dto.outage_flags,
+    netSavingsPkr: dto.net_savings_pkr !== undefined ? Number(dto.net_savings_pkr) : undefined,
+    baselineNoBatteryCostPkr:
+      dto.baseline_no_battery_cost_pkr !== undefined
+        ? Number(dto.baseline_no_battery_cost_pkr)
+        : undefined,
     peakStartHour: peak.start,
     peakEndHour: peak.end,
     batteryCapacityKwh: capacity,

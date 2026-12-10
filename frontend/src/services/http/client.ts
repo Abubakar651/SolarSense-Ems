@@ -25,6 +25,8 @@ interface RequestOptions {
   body?: unknown;
   /** Send the session token (default). Public auth calls pass false. */
   auth?: boolean;
+  /** Optional per-request abort timeout override in milliseconds. */
+  timeoutMs?: number;
 }
 
 function baseUrl(): string {
@@ -63,7 +65,7 @@ export function errorCode(status: number, payload: unknown): string {
  * The browser's IP is forwarded so the API's per-client rate limits see real users, not this server.
  */
 export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, auth = true } = options;
+  const { method = 'GET', body, auth = true, timeoutMs = TIMEOUT_MS } = options;
   const outgoing = new Headers({ Accept: 'application/json' });
   if (body !== undefined) outgoing.set('Content-Type', 'application/json');
   const forwardedFor = (await headers()).get('x-forwarded-for');
@@ -81,7 +83,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
       headers: outgoing,
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: 'no-store',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     throw new ApiError(503, 'api_unreachable');
@@ -103,8 +105,8 @@ export async function apiGet<T>(path: string, returnTo?: string): Promise<T> {
 }
 
 /** A read that the API takes as a POST (e.g. /api/v2/optimize); same session handling as apiGet. */
-export async function apiPostRead<T>(path: string, body: unknown): Promise<T> {
-  return readOrLogin(() => apiFetch<T>(path, { method: 'POST', body }));
+export async function apiPostRead<T>(path: string, body: unknown, returnTo?: string): Promise<T> {
+  return readOrLogin(() => apiFetch<T>(path, { method: 'POST', body }), returnTo);
 }
 
 async function readOrLogin<T>(call: () => Promise<T>, returnTo?: string): Promise<T> {

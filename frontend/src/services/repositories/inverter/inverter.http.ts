@@ -7,6 +7,8 @@ const OFFLINE_MESSAGE =
   'SolarSense can’t reach your inverter right now. It may be offline, or not on the same network as the server.';
 const NOT_CONFIGURED_MESSAGE =
   'No inverter is connected yet. Add your inverter’s IP address in Settings, under Site & hardware.';
+const SERIAL_MISMATCH_MESSAGE =
+  'The inverter at this IP address has a different serial number than the one saved in Settings. Update Site & hardware to match.';
 
 /** The live reader sends 0 for a sensor it could not read; for these values 0 is never a real reading. */
 const sensor = (value: number): Reading => (value === 0 ? null : value);
@@ -30,8 +32,8 @@ export function toInverterReading(dto: InverterLiveDto): InverterReading {
       pv1PowerW: dto.pv1_power_w,
       pv2PowerW: dto.pv2_power_w,
       houseConsumptionW: dto.house_consumption_w,
-      gridVoltageV: sensor(dto.grid_voltage_v),
-      gridFrequencyHz: sensor(dto.grid_frequency_hz),
+      gridVoltageV: dto.is_blackout ? dto.grid_voltage_v : sensor(dto.grid_voltage_v),
+      gridFrequencyHz: dto.is_blackout ? dto.grid_frequency_hz : sensor(dto.grid_frequency_hz),
       gridActivePowerW: dto.grid_active_power_w,
       gridMode: dto.grid_mode,
       isGridConnected: dto.is_grid_connected,
@@ -66,6 +68,13 @@ export const inverterHttp: InverterRepository = {
         error.code === 'inverter_not_configured'
       ) {
         return { status: 'offline', message: NOT_CONFIGURED_MESSAGE };
+      }
+      if (
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.code === 'inverter_serial_mismatch'
+      ) {
+        return { status: 'offline', message: SERIAL_MISMATCH_MESSAGE };
       }
       throw error;
     }

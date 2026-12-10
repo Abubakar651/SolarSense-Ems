@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { redirect } from 'next/navigation';
 import { initials } from '@/lib/format';
 import type { ProsumerRegime, TariffCategory } from '@/lib/tariff';
@@ -53,13 +54,15 @@ export function toSettingsData(dto: SettingsDto): SettingsData {
   };
 }
 
+const fetchSettings = cache(async (): Promise<SettingsData> => {
+  try {
+    return toSettingsData(await apiGet<SettingsDto>('/api/settings', '/settings'));
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'site_not_found') redirect('/onboarding');
+    throw error;
+  }
+});
+
 export const settingsHttp: SettingsRepository = {
-  async getSettings() {
-    try {
-      return toSettingsData(await apiGet<SettingsDto>('/api/settings', '/settings'));
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'site_not_found') redirect('/onboarding');
-      throw error;
-    }
-  },
+  getSettings: fetchSettings,
 };

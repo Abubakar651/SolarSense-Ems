@@ -37,6 +37,7 @@ export function flowValues(data: InverterLive): FlowValues {
     solarKw: data.totalPvPowerW / 1000,
     loadKw: data.houseConsumptionW / 1000,
     chargeKw: Math.max(0, data.batteryPowerW) / 1000,
+    dischargeKw: Math.max(0, -data.batteryPowerW) / 1000,
     gridKw: Math.max(0, -data.gridActivePowerW) / 1000,
     exportKw: Math.max(0, data.gridActivePowerW) / 1000,
     soc: Math.round(data.batterySocPct),

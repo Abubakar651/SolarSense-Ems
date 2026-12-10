@@ -107,10 +107,12 @@ export async function verifyEmailAction(token: unknown): Promise<ActionResult> {
   return result.ok ? ok() : result;
 }
 
-/** Resends the link to the email remembered at signup. */
-export async function resendVerificationAction(): Promise<ActionResult> {
+/** Resends the link to the remembered signup email or an explicitly entered email. */
+export async function resendVerificationAction(emailInput?: unknown): Promise<ActionResult> {
   if (usingMocks()) return ok();
-  const email = await readPendingEmail();
+  const pending = await readPendingEmail();
+  const fallback = text(emailInput, 254)?.trim();
+  const email = pending || fallback;
   if (!email) return fail('validation_error');
   const result = await attempt(() =>
     apiFetch<void>('/api/auth/verify-email/resend', {

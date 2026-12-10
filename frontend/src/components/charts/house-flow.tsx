@@ -45,10 +45,18 @@ function Label({ x, name, value }: { x: number; name: string; value: string }) {
 
 /** The site as a house: the panels glow with the sun, wires carry the flows and the battery fills with its charge. */
 export function HouseFlow({ gridDown = false, ...values }: HouseFlowProps) {
-  const { solarKw, loadKw, chargeKw, gridKw, exportKw, soc } = values;
+  const { solarKw, loadKw, chargeKw, dischargeKw = 0, gridKw, exportKw, soc } = values;
   const sunStrength = Math.min(solarKw, MAX_KW_FOR_SPEED) / MAX_KW_FOR_SPEED;
   const batteryFill = (BATTERY_INNER.height * Math.min(Math.max(soc, 0), 100)) / 100;
   const exporting = !gridDown && exportKw > 0 && gridKw === 0;
+  const discharging = dischargeKw > 0 && chargeKw === 0;
+  const batteryActive = chargeKw > 0 || dischargeKw > 0;
+  const batteryValue =
+    chargeKw > 0
+      ? `+${chargeKw.toFixed(1)} kW`
+      : dischargeKw > 0
+        ? `-${dischargeKw.toFixed(1)} kW`
+        : '0 kW';
   const gridName = gridDown ? 'Grid down' : exporting ? 'Exporting' : 'Grid';
   const gridValue = gridDown
     ? '0 kW'
@@ -117,7 +125,12 @@ export function HouseFlow({ gridDown = false, ...values }: HouseFlowProps) {
       <rect className="hf-inv" x="254" y="166" width="18" height="24" />
 
       <Wire d="M246 144 V 158 H 263 V 166" kw={solarKw} on={solarKw > 0} />
-      <Wire d="M272 182 H 300" kw={chargeKw} on={chargeKw > 0} />
+      <Wire
+        d="M272 182 H 300"
+        kw={chargeKw || dischargeKw}
+        on={batteryActive}
+        reverse={discharging}
+      />
 
       <rect className="hf-bat" x="300" y="170" width="30" height="56" />
       <rect
@@ -136,11 +149,7 @@ export function HouseFlow({ gridDown = false, ...values }: HouseFlowProps) {
       </text>
       <Label x={50} name={gridName} value={gridValue} />
       <Label x={195} name="Home" value={`${loadKw.toFixed(1)} kW`} />
-      <Label
-        x={315}
-        name={`Battery ${soc}%`}
-        value={chargeKw > 0 ? `+${chargeKw.toFixed(1)} kW` : '0 kW'}
-      />
+      <Label x={315} name={`Battery ${soc}%`} value={batteryValue} />
     </svg>
   );
 }

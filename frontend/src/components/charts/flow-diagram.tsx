@@ -5,6 +5,7 @@ export interface FlowValues {
   solarKw: number;
   loadKw: number;
   chargeKw: number;
+  dischargeKw?: number;
   gridKw: number;
   exportKw: number;
   soc: number;
@@ -16,8 +17,27 @@ export const MAX_KW_FOR_SPEED = 6;
 export const dashDuration = (kw: number) => (1.8 - Math.min(kw, MAX_KW_FOR_SPEED) * 0.2).toFixed(2);
 
 /** What the flow picture shows, for screen readers. */
-export function flowDescription({ solarKw, loadKw, chargeKw, gridKw }: FlowValues): string {
-  return `Energy flow. Solar produces ${solarKw.toFixed(1)} kilowatts. Home uses ${loadKw.toFixed(1)}. Battery charging ${chargeKw.toFixed(1)}. Grid ${gridKw > 0 ? 'importing ' + gridKw.toFixed(1) : 'idle'}.`;
+export function flowDescription({
+  solarKw,
+  loadKw,
+  chargeKw,
+  dischargeKw = 0,
+  gridKw,
+  exportKw,
+}: FlowValues): string {
+  const battery =
+    chargeKw > 0
+      ? `Battery charging ${chargeKw.toFixed(1)}`
+      : dischargeKw > 0
+        ? `Battery discharging ${dischargeKw.toFixed(1)}`
+        : 'Battery idle';
+  const grid =
+    gridKw > 0
+      ? `importing ${gridKw.toFixed(1)}`
+      : exportKw > 0
+        ? `exporting ${exportKw.toFixed(1)}`
+        : 'idle';
+  return `Energy flow. Solar produces ${solarKw.toFixed(1)} kilowatts. Home uses ${loadKw.toFixed(1)}. ${battery}. Grid ${grid}.`;
 }
 
 function Node({ x, y, icon, on }: { x: number; y: number; icon: IconName; on: boolean }) {
@@ -54,16 +74,40 @@ function Flow({
 }
 
 /** Solar, home, grid and battery nodes with animated lines for the active power flows. */
-export function FlowDiagram({ solarKw, loadKw, chargeKw, gridKw, exportKw, soc }: FlowValues) {
+export function FlowDiagram({
+  solarKw,
+  loadKw,
+  chargeKw,
+  dischargeKw = 0,
+  gridKw,
+  exportKw,
+  soc,
+}: FlowValues) {
   const gridActive = gridKw > 0 || exportKw > 0;
   const gridValue =
     gridKw > 0 ? `${gridKw.toFixed(1)} kW` : exportKw > 0 ? `${exportKw.toFixed(1)} kW` : 'Idle';
+  const discharging = dischargeKw > 0 && chargeKw === 0;
+  const batteryActive = chargeKw > 0 || dischargeKw > 0;
+  const batteryValue =
+    chargeKw > 0
+      ? `+${chargeKw.toFixed(1)} kW`
+      : dischargeKw > 0
+        ? `-${dischargeKw.toFixed(1)} kW`
+        : '0 kW';
 
   return (
     <svg
       viewBox="0 0 360 232"
       role="img"
-      aria-label={flowDescription({ solarKw, loadKw, chargeKw, gridKw, exportKw, soc })}
+      aria-label={flowDescription({
+        solarKw,
+        loadKw,
+        chargeKw,
+        dischargeKw,
+        gridKw,
+        exportKw,
+        soc,
+      })}
     >
       <Flow d="M180 68 V118" on={solarKw > 0} kw={solarKw} />
       <Flow
@@ -72,7 +116,12 @@ export function FlowDiagram({ solarKw, loadKw, chargeKw, gridKw, exportKw, soc }
         reverse={exportKw > 0 && gridKw === 0}
         kw={gridKw || exportKw}
       />
-      <Flow d="M212 150 H278" on={chargeKw > 0} kw={chargeKw} />
+      <Flow
+        d="M212 150 H278"
+        on={batteryActive}
+        reverse={discharging}
+        kw={chargeKw || dischargeKw}
+      />
       <Node x={180} y={36} icon="sun" on={solarKw > 0} />
       <text className="nl" x="222" y="32">
         Solar
@@ -94,12 +143,12 @@ export function FlowDiagram({ solarKw, loadKw, chargeKw, gridKw, exportKw, soc }
       <text className="nv" x="50" y="220" textAnchor="middle">
         {gridValue}
       </text>
-      <Node x={310} y={150} icon="battery" on={chargeKw > 0} />
+      <Node x={310} y={150} icon="battery" on={batteryActive} />
       <text className="nl" x="310" y="202" textAnchor="middle">
         {`Battery ${soc}%`}
       </text>
       <text className="nv" x="310" y="220" textAnchor="middle">
-        {chargeKw > 0 ? `+${chargeKw.toFixed(1)} kW` : '0 kW'}
+        {batteryValue}
       </text>
     </svg>
   );

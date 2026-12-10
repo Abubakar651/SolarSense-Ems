@@ -167,13 +167,19 @@ export interface OptimizeDto {
   load_kw: number[];
   is_peak: number[];
   p_grid_import_kw: number[];
+  p_grid_export_kw?: number[];
   p_ch_kw: number[];
+  p_dis_kw?: number[];
+  p_curtail_kw?: number[];
+  outage_flags?: number[];
   /** 25 values: the level before hour 0, then after each hour (kWh). */
   soc_kwh: number[];
   export_rate_used_pkr_per_kwh: string;
   /** The all-in rates (PKR/kWh) the solver priced peak and Off-Peak imports at; equal on a slab tariff. */
   peak_import_rate_pkr_per_kwh: string;
   off_peak_import_rate_pkr_per_kwh: string;
+  net_savings_pkr?: string;
+  baseline_no_battery_cost_pkr?: string;
 }
 
 /** POST /api/v2/plan/today (LivePlanResponse): today's dispatch on live forecasts. */

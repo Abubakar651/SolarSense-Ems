@@ -62,6 +62,15 @@ describe('validateValue', () => {
       'Enter your email address.',
     );
   });
+
+  it('enforces UTF-8 byte limits for bcrypt compatibility', () => {
+    const ascii72 = 'a'.repeat(72);
+    const multibyte73 = 'a'.repeat(70) + '€'; // 70 + 3 = 73 UTF-8 bytes
+    expect(validateValue(ascii72, [rules.maxBytes(72)], ctx('Password'))).toBe('');
+    expect(validateValue(multibyte73, [rules.maxBytes(72)], ctx('Password'))).toContain(
+      'at most 72 bytes',
+    );
+  });
 });
 
 describe('passwordStrength', () => {

@@ -33,9 +33,10 @@ export function PlanChart({ id, readoutId, series, now, height }: PlanChartProps
   const [tip, setTip] = useState<TooltipState>(IDLE_TIP);
 
   const h = width < 480 ? height.narrow : height.wide;
-  const layout = useMemo(() => planLayout(width, h), [width, h]);
-  const hour = hovered ?? now.hour;
   const { solar, load, soc, grid } = series;
+  const peakPowerKw = Math.max(0, ...solar, ...load);
+  const layout = useMemo(() => planLayout(width, h, peakPowerKw), [width, h, peakPowerKw]);
+  const hour = hovered ?? now.hour;
   const nowX = layout.nowX(now.hour, now.minute);
   const peakX = layout.x(solar.indexOf(Math.max(...solar)));
   const showPeakLabel = Math.abs(peakX - nowX) > 56;

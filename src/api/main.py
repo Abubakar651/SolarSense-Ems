@@ -22,8 +22,9 @@ from functools import partial
 from io import BytesIO
 import json
 from pathlib import Path
+import threading
 import time
-from typing import Annotated, Any, AsyncGenerator, Dict
+from typing import Annotated, Any, AsyncGenerator, Dict, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -152,6 +153,7 @@ async def lifespan(app: FastAPI):
     app.state.loss_calculator = SolarPlantLossCalculator()
     app.state.soiling_map = _load_soiling_lookup(SOILING_CSV_PATH)
     app.state.vision_monitor = None
+    app.state.vision_lock = threading.Lock()
     # One reader per inverter address: each site's own inverter, never another's.
     app.state.inverter_readers = ReaderPool()
 
@@ -286,6 +288,7 @@ async def health_check():
 
 @app.get("/api/window", response_model=SimulationWindowResponse, tags=["Simulation"])
 async def get_simulation_window(
+    site: MySite,
     date: str = Query(..., description="Target date in YYYY-MM-DD format", examples=["2025-07-17"]),
     use_forecasts: bool = Query(default=False, description="True = ML forecasts; False = ground truth"),
 ):
@@ -293,9 +296,11 @@ async def get_simulation_window(
     Sub-5ms telemetry slice query.
     Extracts 24-hour simulation vectors from memory for direct client rendering.
     """
+    if not site.is_station:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="station_only")
     repo: EMSDataRepository = app.state.repo
     try:
-        dto = repo.get_simulation_window(date)
+        dto = await run_in_threadpool(repo.get_simulation_window, date)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
@@ -304,7 +309,7 @@ async def get_simulation_window(
 
     if use_forecasts:
         try:
-            sl = repo.get_optimization_slice(date, use_forecasts=True)
+            sl = await run_in_threadpool(partial(repo.get_optimization_slice, date, use_forecasts=True))
             solar_gen = [float(x) for x in sl.solar_kw]
             factory_load = [float(x) for x in sl.factory_load_kw]
         except ValueError as e:
@@ -332,11 +337,13 @@ async def get_simulation_window(
 
 
 @app.post("/api/optimize", response_model=OptimizationResponse, tags=["Optimization"])
-async def optimize_dispatch(request: OptimizationRequest):
+async def optimize_dispatch(request: OptimizationRequest, site: MySite):
     """
     Sub-25ms MILP Battery Dispatch Optimizer.
     Offloaded to worker threadpool to guarantee non-blocking asynchronous I/O.
     """
+    if not site.is_station:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="station_only")
     repo: EMSDataRepository = app.state.repo
     optimizer: MILPBatteryOptimizer = app.state.optimizer
 
@@ -372,12 +379,15 @@ async def optimize_dispatch(request: OptimizationRequest):
         )
 
     try:
-        slice_data = repo.get_optimization_slice(
-            origin_ts=request.date_str,
-            policy=policy,
-            use_forecasts=request.use_forecasts,
-            override_initial_soc_kwh=request.initial_soc_kwh,
-            override_mdi_high_water_kw=request.mdi_high_water_kw,
+        slice_data = await run_in_threadpool(
+            partial(
+                repo.get_optimization_slice,
+                origin_ts=request.date_str,
+                policy=policy,
+                use_forecasts=request.use_forecasts,
+                override_initial_soc_kwh=request.initial_soc_kwh,
+                override_mdi_high_water_kw=request.mdi_high_water_kw,
+            )
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -434,6 +444,7 @@ async def optimize_dispatch(request: OptimizationRequest):
 
 @app.get("/api/backtest/stream", tags=["Simulation"])
 async def stream_backtest(
+    site: MySite,
     start_date: str = Query("2025-07-01", description="Backtest start date (YYYY-MM-DD)"),
     days: int = Query(7, ge=1, le=463, description="Consecutive simulation days to step through"),
     use_forecasts: bool = Query(False, description="True = ML forecasts; False = ground truth"),
@@ -442,6 +453,8 @@ async def stream_backtest(
     Server-Sent Events (SSE) Multi-Day Rolling Simulation Stream.
     Pushes stateful day-by-day optimization frames in real-time to Next.js clients.
     """
+    if not site.is_station:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="station_only")
     repo: EMSDataRepository = app.state.repo
     optimizer: MILPBatteryOptimizer = app.state.optimizer
 
@@ -467,11 +480,14 @@ async def stream_backtest(
                 current_mdi_hw = repo.policy.sanctioned_load_kw
 
             try:
-                sl = repo.get_optimization_slice(
-                    origin_ts=date_str,
-                    use_forecasts=use_forecasts,
-                    override_initial_soc_kwh=current_soc,
-                    override_mdi_high_water_kw=current_mdi_hw,
+                sl = await run_in_threadpool(
+                    partial(
+                        repo.get_optimization_slice,
+                        origin_ts=date_str,
+                        use_forecasts=use_forecasts,
+                        override_initial_soc_kwh=current_soc,
+                        override_mdi_high_water_kw=current_mdi_hw,
+                    )
                 )
             except ValueError as e:
                 yield f"event: error\ndata: {json.dumps({'day': day_idx + 1, 'date': date_str, 'error': str(e)})}\n\n"
@@ -591,11 +607,17 @@ def _compute_soiling_status(
     )
 
 
+_vision_fallback_lock = threading.Lock()
+
+
 def _get_vision_monitor(app_state: Any):
     """Lazily initializes and caches the PyTorch EfficientNet-B2 CCTVPanelMonitor singleton."""
     if app_state.vision_monitor is None:
-        from src.vision.cctv_panel_monitor import CCTVPanelMonitor
-        app_state.vision_monitor = CCTVPanelMonitor()
+        lock = getattr(app_state, "vision_lock", None) or _vision_fallback_lock
+        with lock:
+            if app_state.vision_monitor is None:
+                from src.vision.cctv_panel_monitor import CCTVPanelMonitor
+                app_state.vision_monitor = CCTVPanelMonitor()
     return app_state.vision_monitor
 
 
@@ -656,12 +678,15 @@ async def get_available_dates():
 
 @app.get("/api/soiling/status", response_model=SoilingStatusResponse, tags=["Soiling & Wash ROI"])
 async def get_soiling_status(
+    site: MySite,
     date: str = Query("2026-10-07", description="Target date in YYYY-MM-DD format", examples=["2026-10-07"]),
     days_until_rain: int = Query(7, ge=1, le=30, description="Forecasted dry days until next rainfall"),
 ):
     """
     Sub-1ms Soiling & Econometric Wash Advisor endpoint for Station LHR-RES-01 (7.02 kWp, 1,500 PKR wash cost).
     """
+    if not site.is_station:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="station_only")
     return _compute_soiling_status(app.state, date_str=date, days_until_rain=days_until_rain)
 
 
@@ -744,7 +769,7 @@ async def inspect_panel_image(request: VisionInspectRequest, site: MySite):
     elif request.sample_path:
         allowed_root = (PROJECT_ROOT / "data").resolve()
         candidate_path = (PROJECT_ROOT / request.sample_path).resolve()
-        if not str(candidate_path).startswith(str(allowed_root)):
+        if not candidate_path.is_relative_to(allowed_root):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="sample_path must reside inside the repository data/ directory.",
@@ -825,21 +850,26 @@ async def inspect_panel_image(request: VisionInspectRequest, site: MySite):
 
 
 @app.post("/api/agent/advisory", response_model=AgentAdvisoryResponse, tags=["AI Agent Copilot"])
-async def generate_agent_advisory(request: AgentAdvisoryRequest):
+async def generate_agent_advisory(request: AgentAdvisoryRequest, site: MySite):
     """
     Synthesizes an executive natural-language briefing across 3 operational pillars:
     1. Grid & LESCO A-1 ToU Tariff Arbitrage (18:00-22:00 Peak @ 46.85 PKR/kWh)
     2. Blackout Resilience & 5.12 kWh LiFePO4 Reserve Management
     3. PV Soiling & Econometric Wash ROI (1,500 PKR threshold)
     """
+    if not site.is_station:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="station_only")
     t0 = time.perf_counter()
     repo: EMSDataRepository = app.state.repo
     optimizer: MILPBatteryOptimizer = app.state.optimizer
 
     try:
-        slice_data = repo.get_optimization_slice(
-            origin_ts=request.date_str,
-            use_forecasts=request.use_forecasts,
+        slice_data = await run_in_threadpool(
+            partial(
+                repo.get_optimization_slice,
+                origin_ts=request.date_str,
+                use_forecasts=request.use_forecasts,
+            )
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -1056,9 +1086,12 @@ async def optimize_dispatch_v2(request: Lesco2026OptimizeRequest, site: MySite):
     opt: Lesco2026BatteryDispatchOptimizer = app.state.optimizer_pool.get(site.sizes)
     regime = _parse_regime(request.regime)
     try:
-        sl = repo.get_optimization_slice(
-            origin_ts=request.date_str,
-            use_forecasts=request.use_forecasts,
+        sl = await run_in_threadpool(
+            partial(
+                repo.get_optimization_slice,
+                origin_ts=request.date_str,
+                use_forecasts=request.use_forecasts,
+            )
         )
         month = int(request.date_str[5:7])
     except (ValueError, IndexError) as e:

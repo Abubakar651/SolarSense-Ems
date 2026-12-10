@@ -24,6 +24,16 @@ export interface DayPlan {
   grid: number[];
   /** Battery charge power. */
   charge: number[];
+  /** Battery discharge power (kW), when provided by the optimizer. */
+  discharge?: number[];
+  /** Anti-islanding-aware grid export power (kW), when provided by the optimizer. */
+  export?: number[];
+  /** Curtailed solar power (kW), e.g. during daytime outages. */
+  curtail?: number[];
+  /** Binary outage mask (1 = grid outage, 0 = grid connected). */
+  outageFlags?: number[];
+  netSavingsPkr?: number;
+  baselineNoBatteryCostPkr?: number;
   peakStartHour: number;
   peakEndHour: number;
   batteryCapacityKwh: number;

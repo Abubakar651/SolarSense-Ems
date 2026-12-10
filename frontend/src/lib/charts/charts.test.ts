@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { niceMax } from './nice-max';
+import { planLayout } from './plan-layout';
 import { smooth, smoothArea, type Point } from './smooth';
 
 describe('niceMax', () => {
@@ -17,6 +18,18 @@ describe('niceMax', () => {
     const { step, max } = niceMax(0);
     expect(step).toBeGreaterThan(0);
     expect(Number.isFinite(max)).toBe(true);
+  });
+});
+
+describe('planLayout', () => {
+  it('keeps the 6 kW scale for smaller curves and scales up cleanly above 6 kW', () => {
+    const small = planLayout(600, 320, 5.2);
+    expect(small.solarMax).toBe(6);
+    expect(small.solarTicks).toEqual([0, 3, 6]);
+
+    const large = planLayout(600, 320, 7.02);
+    expect(large.solarMax).toBe(10);
+    expect(large.solarTicks).toEqual([0, 5, 10]);
   });
 });
 

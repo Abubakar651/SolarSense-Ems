@@ -139,7 +139,7 @@ def test_v2_optimize_auto_month_to_date_tracking(client, station):
     assert float(d["export_rate_used_pkr_per_kwh"]) > 0.0
 
 
-def test_agent_advisory_dynamic_seasonal_peak_windows(client):
+def test_agent_advisory_dynamic_seasonal_peak_windows(client, station):
     # Summer (July) -> 19:00–23:00
     r_jul = client.post("/api/agent/advisory", json={"date_str": "2026-07-01"})
     assert r_jul.status_code == 200
@@ -155,7 +155,7 @@ def test_agent_advisory_dynamic_seasonal_peak_windows(client):
     assert any("17:00–21:00" in act for act in d_jan["recommended_actions"])
 
 
-def test_soiling_endpoint_dynamic_valuation(client):
+def test_soiling_endpoint_dynamic_valuation(client, station):
     # On 2026-07-15, trailing 30-day export share dynamically blends import savings with export buyback
     r = client.get("/api/soiling/status?date=2026-07-15&days_until_rain=7")
     assert r.status_code == 200

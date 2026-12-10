@@ -21,4 +21,19 @@ describe('InverterView', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Inverter offline or unreachable.');
     expect(screen.getByRole('link', { name: 'Try again' })).toHaveAttribute('href', '/inverter');
   });
+
+  it('shows negative kW in FlowDiagram when the battery is discharging', async () => {
+    const base = await inverterMock.getLive();
+    if (base.status !== 'online') throw new Error('expected online sample');
+    render(
+      <InverterView
+        result={{
+          ...base,
+          isSample: false,
+          data: { ...base.data, batteryPowerW: -1500, batteryMode: 'Discharge' },
+        }}
+      />,
+    );
+    expect(screen.getByText('-1.5 kW')).toBeInTheDocument();
+  });
 });

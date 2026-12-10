@@ -49,9 +49,15 @@ class TokenVersionCache:
     Revocations made by this process invalidate the entry immediately.
     """
 
-    def __init__(self, ttl_seconds: float = 60.0, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        ttl_seconds: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+        max_entries: int = 10_000,
+    ) -> None:
         self._ttl = ttl_seconds
         self._clock = clock
+        self._max_entries = max(1, max_entries)
         self._entries: dict[uuid.UUID, tuple[int, float]] = {}
         self._lock = threading.Lock()
 
@@ -63,8 +69,16 @@ class TokenVersionCache:
             return entry[0]
 
     def put(self, user_id: uuid.UUID, version: int) -> None:
+        now = self._clock()
         with self._lock:
-            self._entries[user_id] = (version, self._clock() + self._ttl)
+            if user_id not in self._entries and len(self._entries) >= self._max_entries:
+                expired = [uid for uid, (_ver, exp) in self._entries.items() if exp <= now]
+                for uid in expired:
+                    self._entries.pop(uid, None)
+                while len(self._entries) >= self._max_entries:
+                    oldest_uid = next(iter(self._entries))
+                    self._entries.pop(oldest_uid, None)
+            self._entries[user_id] = (version, now + self._ttl)
 
     def invalidate(self, user_id: uuid.UUID) -> None:
         with self._lock:

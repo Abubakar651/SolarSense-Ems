@@ -117,7 +117,8 @@ class SEMSSyncEngine:
                 elif item == "pBat":
                     by_time[tp]["battery_kw"] = round(float(val or 0.0), 3)
                 elif item == "pGrid":
-                    by_time[tp]["grid_kw"] = round(-float(val or 0.0) if val is not None else 0.0, 3)
+                    # SEMS+ pGrid is already + = export, - = import
+                    by_time[tp]["grid_kw"] = round(float(val or 0.0) if val is not None else 0.0, 3)
                 elif item == "soc":
                     by_time[tp]["battery_soc_pct"] = round(float(val or 0.0), 1)
 

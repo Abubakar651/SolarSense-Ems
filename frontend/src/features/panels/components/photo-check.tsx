@@ -7,8 +7,8 @@ import { inspectPanelPhotoAction, type PhotoVerdict } from '../actions';
 
 /** 1x1 transparent GIF shown until a photo is chosen. */
 const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
-/** The inspection API accepts about 8 MB of image. */
-const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+/** 8 MB decimal keeps the base64 data URL under the API's 11,000,000-character limit. */
+const MAX_PHOTO_BYTES = 8_000_000;
 
 const CONDITION_LABELS: Record<string, string> = {
   clean: 'Clean',

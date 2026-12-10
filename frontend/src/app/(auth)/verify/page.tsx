@@ -49,7 +49,7 @@ export default async function VerifyPage({ searchParams }: VerifyPageProps) {
       <Link className="btn btn-primary btn-block" href={mocks ? '/onboarding' : '/login'}>
         I&apos;ve verified my email
       </Link>
-      <ResendEmail />
+      <ResendEmail hasPendingEmail={Boolean(email)} />
     </AuthLayout>
   );
 }

@@ -33,17 +33,36 @@ _store_lock = threading.Lock()
 
 
 class ReaderPool:
-    """One reader (and so one inverter connection and lock) per inverter address."""
+    """Bounded, thread-safe pool of one reader (and connection lock) per inverter address."""
 
-    def __init__(self, make_reader: Callable[[str], GoodWeLiveReader] = lambda host: GoodWeLiveReader(host=host)) -> None:
+    def __init__(
+        self,
+        make_reader: Callable[[str], GoodWeLiveReader] = lambda host: GoodWeLiveReader(host=host),
+        max_readers: int = 256,
+    ) -> None:
         self._make = make_reader
+        self._max_readers = max(1, max_readers)
         self._readers: dict[str, GoodWeLiveReader] = {}
+        self._lock = threading.Lock()
 
     def get(self, host: str) -> GoodWeLiveReader:
-        reader = self._readers.get(host)
-        if reader is None:
-            reader = self._readers[host] = self._make(host)
-        return reader
+        with self._lock:
+            reader = self._readers.pop(host, None)
+            if reader is None:
+                if len(self._readers) >= self._max_readers:
+                    oldest_host = next(iter(self._readers))
+                    self._readers.pop(oldest_host, None)
+                reader = self._make(host)
+            self._readers[host] = reader
+            return reader
+
+    def prune(self, active_hosts: set[str]) -> int:
+        """Drops readers for hosts no longer assigned to any active GoodWe site."""
+        with self._lock:
+            stale = [host for host in self._readers if host not in active_hosts]
+            for host in stale:
+                self._readers.pop(host, None)
+            return len(stale)
 
 
 def sample_from_telemetry(site_id: uuid.UUID, telemetry: GoodWeLiveTelemetryDTO) -> InverterSample:
@@ -77,10 +96,13 @@ def serial_matches(telemetry: GoodWeLiveTelemetryDTO, site_serial: str) -> bool:
 
 
 def connected_sites(session_factory: sessionmaker[Session]) -> list[tuple[uuid.UUID, str, str]]:
-    """(site id, inverter address, inverter serial) for every site with an address."""
-    with session_factory() as session:
+    """(site id, inverter address, inverter serial) for every GoodWe site with an address."""
+    with _store_lock, session_factory() as session:
         rows = session.execute(
-            select(Site.id, Site.inverter_host, Site.inverter_serial).where(Site.inverter_host.is_not(None))
+            select(Site.id, Site.inverter_host, Site.inverter_serial).where(
+                Site.inverter_host.is_not(None),
+                Site.inverter_make == "GoodWe",
+            )
         ).all()
     return [(site_id, host, serial) for site_id, host, serial in rows]
 
@@ -89,7 +111,7 @@ def load_samples(
     session_factory: sessionmaker[Session], site_id: uuid.UUID, start: datetime, end: datetime
 ) -> list[TelemetrySample]:
     """One site's samples with start <= recorded_at <= end, oldest first."""
-    with session_factory() as session:
+    with _store_lock, session_factory() as session:
         rows = session.scalars(
             select(InverterSample)
             .where(
@@ -137,6 +159,7 @@ async def run_inverter_logger(
     while True:
         try:
             sites = await asyncio.to_thread(connected_sites, session_factory)
+            readers.prune({host for _site_id, host, _serial in sites})
         except Exception:
             log.warning("Could not list sites to poll; retrying in %.0f s", interval_seconds, exc_info=True)
             sites = []

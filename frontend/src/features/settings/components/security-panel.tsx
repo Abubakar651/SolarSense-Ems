@@ -8,8 +8,8 @@ import { useToast } from '@/providers/toast-provider';
 import type { ActionResult } from '@/services/http/action-result';
 import { fieldValue } from '@/lib/form-values';
 
-const CURRENT_RULES = [rules.required()];
-const NEW_RULES = [rules.required(), rules.min(8)];
+const CURRENT_RULES = [rules.required(), rules.maxBytes(72)];
+const NEW_RULES = [rules.required(), rules.min(8), rules.maxBytes(72)];
 const CONFIRM_RULES = [rules.required(), rules.match('pw-new')];
 
 interface SecurityPanelProps {

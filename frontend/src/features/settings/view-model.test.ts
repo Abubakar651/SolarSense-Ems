@@ -8,6 +8,7 @@ import {
   reserveHint,
   toFormValues,
   toSettingsUpdate,
+  validateSettingsValues,
 } from './view-model';
 
 const data = await settingsMock.getSettings();
@@ -166,5 +167,17 @@ describe('toSettingsUpdate', () => {
   it('sends a blank inverter address as null, which disconnects the inverter', () => {
     const update = toSettingsUpdate({ ...values, 's-host': '  ' }, [], data.notifications);
     expect(update.site.inverter_host).toBeNull();
+  });
+});
+
+describe('validateSettingsValues', () => {
+  const valid = toFormValues(data);
+
+  it('accepts valid settings and rejects NaN or out-of-range numbers', () => {
+    expect(validateSettingsValues(valid)).toBeNull();
+    expect(validateSettingsValues({ ...valid, 's-pv': 'abc' })).toContain('solar capacity');
+    expect(validateSettingsValues({ ...valid, 's-bat': '0.5' })).toContain('battery capacity');
+    expect(validateSettingsValues({ ...valid, 't-load': '0' })).toContain('sanctioned load');
+    expect(validateSettingsValues({ ...valid, reserve: '10' })).toContain('Reserve');
   });
 });

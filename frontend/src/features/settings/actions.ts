@@ -32,6 +32,12 @@ export async function changePasswordAction(input: {
   const current = text(input.current);
   const next = text(input.next);
   if (!current || !next) return fail('validation_error');
+  if (
+    new TextEncoder().encode(current).length > 72 ||
+    new TextEncoder().encode(next).length > 72
+  ) {
+    return fail('validation_error');
+  }
   const result = await attempt(() =>
     apiFetch<TokenDto>('/api/auth/change-password', {
       method: 'POST',

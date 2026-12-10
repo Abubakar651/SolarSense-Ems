@@ -17,6 +17,7 @@ export interface DashboardSnapshot {
   solarKw: number;
   loadKw: number;
   chargeKw: number;
+  dischargeKw: number;
   gridKw: number;
   /** Solar left over after the home and the battery are served. */
   exportKw: number;
@@ -39,17 +40,20 @@ interface PowerNow {
   soc: number;
 }
 
+function plannedExportKw(plan: DayPlan, hour: number): number {
+  if (plan.export) return plan.export[hour] as number;
+  if ((plan.outageFlags?.[hour] ?? 0) === 1) return 0;
+  return Math.max(0, (plan.solar[hour] as number) - (plan.load[hour] as number) - (plan.charge[hour] as number));
+}
+
 function plannedNow(plan: DayPlan, hour: number): PowerNow {
-  const solarKw = plan.solar[hour] as number;
-  const loadKw = plan.load[hour] as number;
-  const chargeKw = plan.charge[hour] as number;
   return {
-    solarKw,
-    loadKw,
-    chargeKw,
-    dischargeKw: 0,
+    solarKw: plan.solar[hour] as number,
+    loadKw: plan.load[hour] as number,
+    chargeKw: plan.charge[hour] as number,
+    dischargeKw: plan.discharge?.[hour] ?? 0,
     gridKw: plan.grid[hour] as number,
-    exportKw: Math.max(0, solarKw - loadKw - chargeKw),
+    exportKw: plannedExportKw(plan, hour),
     soc: plan.soc[hour] as number,
   };
 }
@@ -112,7 +116,7 @@ export function dashboardSnapshot(
   const source: NowSource =
     reading === null ? 'plan' : reading.status === 'online' ? 'live' : 'offline';
   const power = reading?.status === 'online' ? measuredNow(reading) : plannedNow(plan, hour);
-  const { solarKw, loadKw, chargeKw, gridKw, exportKw, soc } = power;
+  const { solarKw, loadKw, chargeKw, dischargeKw, gridKw, exportKw, soc } = power;
 
   const minutesToPeak = plan.peakStartHour * 60 - (hour * 60 + minute);
   const peakOver = hour >= plan.peakEndHour;
@@ -131,6 +135,7 @@ export function dashboardSnapshot(
     solarKw,
     loadKw,
     chargeKw,
+    dischargeKw,
     gridKw,
     exportKw,
     soc,
@@ -181,10 +186,7 @@ export function dayFacts(plan: DayPlan): DayFacts {
   for (let hour = 0; hour < plan.solar.length; hour++) {
     const rate = inPeak(plan, hour) ? peakPkr : offPeakPkr;
     const load = plan.load[hour] as number;
-    const exportKw = Math.max(
-      0,
-      (plan.solar[hour] as number) - load - (plan.charge[hour] as number),
-    );
+    const exportKw = plannedExportKw(plan, hour);
     savedTodayPkr += (load - (plan.grid[hour] as number)) * rate + exportKw * exportPkr;
   }
 

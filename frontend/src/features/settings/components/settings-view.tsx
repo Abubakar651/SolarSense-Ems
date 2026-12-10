@@ -13,6 +13,7 @@ import {
   isDirty,
   toFormValues,
   toSettingsUpdate,
+  validateSettingsValues,
   type SettingsValue,
 } from '../view-model';
 import { BatteryPanel } from './battery-panel';
@@ -90,6 +91,11 @@ export function SettingsView({
       <SaveBar
         dirty={isDirty(values, saved) || !blackoutsEqual(blackouts, savedBlackouts)}
         onSave={async () => {
+          const invalid = validateSettingsValues(values);
+          if (invalid) {
+            toast(invalid);
+            return false;
+          }
           const result = await saveSettingsAction(
             toSettingsUpdate(values, blackouts, data.notifications),
           );

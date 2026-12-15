@@ -45,7 +45,7 @@ function Label({ x, name, value }: { x: number; name: string; value: string }) {
 
 /** The site as a house: the panels glow with the sun, wires carry the flows and the battery fills with its charge. */
 export function HouseFlow({ gridDown = false, ...values }: HouseFlowProps) {
-  const { solarKw, loadKw, chargeKw, dischargeKw = 0, gridKw, exportKw, soc } = values;
+  const { solarKw, loadKw, chargeKw, dischargeKw = 0, gridKw, exportKw, soc, decimals = 1 } = values;
   const sunStrength = Math.min(solarKw, MAX_KW_FOR_SPEED) / MAX_KW_FOR_SPEED;
   const batteryFill = (BATTERY_INNER.height * Math.min(Math.max(soc, 0), 100)) / 100;
   const exporting = !gridDown && exportKw > 0 && gridKw === 0;
@@ -53,17 +53,17 @@ export function HouseFlow({ gridDown = false, ...values }: HouseFlowProps) {
   const batteryActive = chargeKw > 0 || dischargeKw > 0;
   const batteryValue =
     chargeKw > 0
-      ? `+${chargeKw.toFixed(1)} kW`
+      ? `+${chargeKw.toFixed(decimals)} kW`
       : dischargeKw > 0
-        ? `-${dischargeKw.toFixed(1)} kW`
+        ? `-${dischargeKw.toFixed(decimals)} kW`
         : '0 kW';
   const gridName = gridDown ? 'Grid down' : exporting ? 'Exporting' : 'Grid';
   const gridValue = gridDown
     ? '0 kW'
     : gridKw > 0
-      ? `${gridKw.toFixed(1)} kW`
+      ? `${gridKw.toFixed(decimals)} kW`
       : exportKw > 0
-        ? `${exportKw.toFixed(1)} kW`
+        ? `${exportKw.toFixed(decimals)} kW`
         : 'Idle';
 
   return (
@@ -145,10 +145,10 @@ export function HouseFlow({ gridDown = false, ...values }: HouseFlowProps) {
         Solar
       </text>
       <text className="nv" x="352" y="100" textAnchor="middle">
-        {`${solarKw.toFixed(1)} kW`}
+        {`${solarKw.toFixed(decimals)} kW`}
       </text>
       <Label x={50} name={gridName} value={gridValue} />
-      <Label x={195} name="Home" value={`${loadKw.toFixed(1)} kW`} />
+      <Label x={195} name="Home" value={`${loadKw.toFixed(decimals)} kW`} />
       <Label x={315} name={`Battery ${soc}%`} value={batteryValue} />
     </svg>
   );

@@ -73,9 +73,9 @@ def test_solar_forecaster_physical_bounds(repo: EMSDataRepository, solar_model: 
     X_24 = np.ascontiguousarray(X_test[:24, :], dtype=np.float64)
     preds = solar_model.predict_24h(X_24)
 
-    # Physical bounds check
+    # Physical bounds check (Station LHR-RES-01 7.02 kWp array)
     assert (preds >= 0.0).all(), "Solar generation cannot be negative"
-    assert (preds <= 600.0).all(), "Solar generation cannot exceed installed 600 kW capacity"
+    assert (preds <= 7.02 + 1e-9).all(), "Solar generation cannot exceed installed 7.02 kWp capacity"
 
     # Night hours check
     night_indices = np.where(X_24[:, ghi_idx] <= 0.0)[0]

@@ -177,7 +177,7 @@ def train_outage_classifier(
     fit_duration_ms = (time.perf_counter() - t0) * 1000
 
     # 3. Cost-Optimal Decision Threshold Grid Search on Validation Split
-    # Cost Model: False Negative = 95 PKR/kWh (diesel); False Positive = 22 PKR/kWh (lost arbitrage)
+    # Cost Model: False Negative = 95 PKR/kWh (diesel); False Positive = 12.32 PKR/kWh (A-1 peak-offpeak spread)
     val_calibrated_probs = calibrator.predict_proba(val_log_odds)[:, 1]
     candidate_thresholds = np.linspace(0.05, 0.60, 56)
     best_th = 0.25
@@ -187,7 +187,7 @@ def train_outage_classifier(
         pred_bin = (val_calibrated_probs >= th).astype(int)
         fn = np.sum((pred_bin == 0) & (y_val == 1))
         fp = np.sum((pred_bin == 1) & (y_val == 0))
-        cost = fn * 95.0 + fp * 22.0
+        cost = fn * 95.0 + fp * 12.32
         if cost < min_cost:
             min_cost = cost
             best_th = float(th)

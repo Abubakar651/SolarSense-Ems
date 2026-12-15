@@ -113,8 +113,27 @@ describe('dashboardSnapshot with the inverter', () => {
       reading({ batteryPowerW: -1500 }),
     );
     expect(snap.dischargeKw).toBe(1.5);
-    expect(snap.batterySub).toBe('Powering your home at 1.5 kW');
-    expect(snap.flowSummary).toContain('the battery supplying 1.5 kW');
+    expect(snap.batterySub).toBe('Powering your home at 1.50 kW');
+    expect(snap.flowSummary).toContain('the battery supplying 1.50 kW');
+  });
+
+  it('formats live battery subtext and flow summary to 2 decimals while keeping plan readings at 1 decimal', () => {
+    const preciseLive = dashboardSnapshot(
+      plan,
+      { hour: 10, minute: 0 },
+      reading({
+        totalPvPowerW: 3041,
+        houseConsumptionW: 329,
+        batteryPowerW: 1346,
+        gridActivePowerW: 1366,
+      }),
+    );
+    expect(preciseLive.batterySub).toBe('Charging at 1.35 kW');
+    expect(preciseLive.flowSummary).toContain('Solar 3.04 kW');
+    expect(preciseLive.flowSummary).toContain('1.37 kW exported to the grid');
+
+    const plannedSnap = dashboardSnapshot(plan, { hour: 9, minute: 0 });
+    expect(plannedSnap.batterySub).toBe(`Charging at ${plannedSnap.chargeKw.toFixed(1)} kW from solar`);
   });
 
   it('respects anti-islanding export and outage arrays across snapshot, facts, today, and curve', () => {

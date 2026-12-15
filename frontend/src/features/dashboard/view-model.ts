@@ -72,26 +72,28 @@ function measuredNow(reading: Extract<InverterReading, { status: 'online' }>): P
   };
 }
 
-function flowSummaryOf(p: PowerNow): string {
+function flowSummaryOf(p: PowerNow, source: NowSource): string {
+  const d = source === 'live' ? 2 : 1;
   return (
-    `Solar ${p.solarKw.toFixed(1)} kW is powering your home (${p.loadKw.toFixed(1)} kW)` +
-    (p.chargeKw > 0 ? ` and charging the battery (${p.chargeKw.toFixed(1)} kW)` : '') +
-    (p.dischargeKw > 0 ? `, with the battery supplying ${p.dischargeKw.toFixed(1)} kW` : '') +
-    (p.exportKw > 0 ? `, with ${p.exportKw.toFixed(1)} kW exported to the grid` : '') +
+    `Solar ${p.solarKw.toFixed(d)} kW is powering your home (${p.loadKw.toFixed(d)} kW)` +
+    (p.chargeKw > 0 ? ` and charging the battery (${p.chargeKw.toFixed(d)} kW)` : '') +
+    (p.dischargeKw > 0 ? `, with the battery supplying ${p.dischargeKw.toFixed(d)} kW` : '') +
+    (p.exportKw > 0 ? `, with ${p.exportKw.toFixed(d)} kW exported to the grid` : '') +
     (p.gridKw > 0
-      ? `, with ${p.gridKw.toFixed(1)} kW coming from the grid`
+      ? `, with ${p.gridKw.toFixed(d)} kW coming from the grid`
       : '. No grid power is being used') +
     '.'
   );
 }
 
 function batterySubOf(p: PowerNow, source: NowSource): string {
+  const d = source === 'live' ? 2 : 1;
   if (p.chargeKw > 0) {
     return source === 'live'
-      ? `Charging at ${p.chargeKw.toFixed(1)} kW`
-      : `Charging at ${p.chargeKw.toFixed(1)} kW from solar`;
+      ? `Charging at ${p.chargeKw.toFixed(d)} kW`
+      : `Charging at ${p.chargeKw.toFixed(d)} kW from solar`;
   }
-  if (p.dischargeKw > 0) return `Powering your home at ${p.dischargeKw.toFixed(1)} kW`;
+  if (p.dischargeKw > 0) return `Powering your home at ${p.dischargeKw.toFixed(d)} kW`;
   return p.soc >= 100 ? 'Full. Ready for peak hours' : 'Idle';
 }
 
@@ -147,7 +149,7 @@ export function dashboardSnapshot(
         : backupHours(plan, hour),
     peakCountdown,
     peakNote: peakNoteOf(plan, soc, socAtPeak, minutesToPeak, peakOver),
-    flowSummary: flowSummaryOf(power),
+    flowSummary: flowSummaryOf(power, source),
   };
 }
 

@@ -34,6 +34,6 @@ describe('InverterView', () => {
         }}
       />,
     );
-    expect(screen.getByText('-1.5 kW')).toBeInTheDocument();
+    expect(screen.getByText('-1.50 kW')).toBeInTheDocument();
   });
 });

@@ -24,6 +24,31 @@ import goodwe
 _TZ = zoneinfo.ZoneInfo("Asia/Karachi")
 DEFAULT_INVERTER_IP = "192.168.100.102"
 DEFAULT_FAMILY = "ET"  # GoodWe GW6000ES20 / ESC tag uses ET protocol family
+_DTLS1_2_VERSION = 0xFEFD
+
+
+class _DTLS12SSLProxy:
+    """Caps goodwe DTLS contexts to DTLS 1.2 so OpenSSL 4.x PQ ClientHello doesn't exceed UDP MTU."""
+
+    def __init__(self, ssl_mod: Any) -> None:
+        self._ssl = ssl_mod
+
+    def Context(self, method: Any) -> Any:
+        ctx = self._ssl.Context(method)
+        if method == self._ssl.DTLS_METHOD:
+            ctx.set_max_proto_version(_DTLS1_2_VERSION)
+        return ctx
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._ssl, name)
+
+
+def _ensure_dtls12_compat() -> None:
+    """Idempotently wraps goodwe.dtls.SSL without mutating OpenSSL.SSL globally."""
+    import goodwe.dtls as goodwe_dtls
+
+    if not isinstance(goodwe_dtls.SSL, _DTLS12SSLProxy):
+        goodwe_dtls.SSL = _DTLS12SSLProxy(goodwe_dtls.SSL)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +100,10 @@ class GoodWeLiveTelemetryDTO:
     inverter_temp_air_c: float
     inverter_temp_radiator_c: float
 
+    # Lifetime Smart-Meter Cumulative Counters (used for midnight-baseline daily grid import/export)
+    meter_total_export_kwh: Optional[float] = None
+    meter_total_import_kwh: Optional[float] = None
+
 
 def _first_float(data: Dict[str, Any], keys: tuple[str, ...], default: float = 0.0) -> float:
     """Returns the first non-None numeric sensor value across candidate register keys."""
@@ -87,6 +116,21 @@ def _first_float(data: Dict[str, Any], keys: tuple[str, ...], default: float = 0
         except (TypeError, ValueError):
             continue
     return default
+
+
+def _first_optional_float(data: Dict[str, Any], keys: tuple[str, ...]) -> Optional[float]:
+    """Returns the first non-None non-negative numeric sensor value, or None if unavailable."""
+    for key in keys:
+        val = data.get(key)
+        if val is None:
+            continue
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            continue
+        if num >= 0.0:
+            return num
+    return None
 
 
 def _first_str(data: Dict[str, Any], keys: tuple[str, ...], default: str) -> str:
@@ -118,8 +162,28 @@ class GoodWeLiveReader:
         # The telemetry logger and the live endpoint share this reader; one UDP request at a time.
         self._lock = asyncio.Lock()
 
+    async def _reset_inverter(self) -> None:
+        inv, self._inverter = self._inverter, None
+        if inv is None:
+            return
+        proto = getattr(inv, "_protocol", None)
+        close_fn = getattr(proto, "close", None)
+        if callable(close_fn):
+            try:
+                res = close_fn()
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception:
+                pass
+
+    async def close(self) -> None:
+        """Closes any cached inverter transport and frees the dongle DTLS session."""
+        async with self._lock:
+            await self._reset_inverter()
+
     async def _get_connected_inverter(self) -> goodwe.Inverter:
         if self._inverter is None:
+            _ensure_dtls12_compat()
             self._inverter = await goodwe.connect(
                 host=self.host,
                 port=self.port,
@@ -133,8 +197,12 @@ class GoodWeLiveReader:
     async def fetch_telemetry(self) -> GoodWeLiveTelemetryDTO:
         """Reads live sensors and normalizes them into GoodWeLiveTelemetryDTO."""
         async with self._lock:
-            inv = await self._get_connected_inverter()
-            data: Dict[str, Any] = await inv.read_runtime_data()
+            try:
+                inv = await self._get_connected_inverter()
+                data: Dict[str, Any] = await inv.read_runtime_data()
+            except Exception:
+                await self._reset_inverter()
+                raise
 
         now = datetime.now(_TZ).isoformat()
 
@@ -221,6 +289,10 @@ class GoodWeLiveReader:
             # Thermals
             inverter_temp_air_c=_first_float(data, ("temperature_air",), 0.0),
             inverter_temp_radiator_c=_first_float(data, ("temperature_radiator", "temperature"), 0.0),
+
+            # Smart-Meter Cumulative Totals
+            meter_total_export_kwh=_first_optional_float(data, ("meter_e_total_exp",)),
+            meter_total_import_kwh=_first_optional_float(data, ("meter_e_total_imp",)),
         )
 
 
@@ -254,6 +326,8 @@ async def main():
         print("=" * 70)
     except Exception as e:
         print(f"❌ Error polling inverter: {e}")
+    finally:
+        await reader.close()
 
 
 if __name__ == "__main__":

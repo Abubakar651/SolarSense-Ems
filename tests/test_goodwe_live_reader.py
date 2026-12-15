@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, patch
 from src.data_engineering.goodwe_live_reader import (
     GoodWeLiveReader,
     GoodWeLiveTelemetryDTO,
+    _DTLS12SSLProxy,
+    _ensure_dtls12_compat,
 )
 
 
@@ -164,6 +166,98 @@ def test_goodwe_live_reader_et_modes_current_temperature_and_none_safety():
             t = await reader.fetch_telemetry()
             assert t.battery_power_w == -50.0
             assert t.battery_current_a == -1.0
+
+    import asyncio
+    asyncio.run(_run())
+
+
+def test_ensure_dtls12_compat_wraps_goodwe_dtls_only():
+    import OpenSSL.SSL as raw_ssl
+    import goodwe.dtls as goodwe_dtls
+
+    orig_raw_context = raw_ssl.Context
+    orig_dtls_ssl = goodwe_dtls.SSL
+    try:
+        _ensure_dtls12_compat()
+        _ensure_dtls12_compat()  # idempotent
+
+        assert isinstance(goodwe_dtls.SSL, _DTLS12SSLProxy)
+        assert raw_ssl.Context is orig_raw_context  # global OpenSSL.SSL unchanged
+
+        with patch.object(
+            raw_ssl.Context,
+            "set_max_proto_version",
+            autospec=True,
+            side_effect=raw_ssl.Context.set_max_proto_version,
+        ) as spy_max_proto:
+            dtls_ctx = goodwe_dtls.SSL.Context(raw_ssl.DTLS_METHOD)
+            spy_max_proto.assert_called_once_with(dtls_ctx, 0xFEFD)
+
+        conn = raw_ssl.Connection(dtls_ctx, None)
+        conn.set_connect_state()
+        try:
+            conn.do_handshake()
+        except raw_ssl.WantReadError:
+            pass
+        client_hello = conn.bio_read(4096)
+        assert len(client_hello) < 400
+    finally:
+        goodwe_dtls.SSL = orig_dtls_ssl
+
+
+def test_goodwe_live_reader_resets_and_closes_on_error():
+    async def _run():
+        reader = GoodWeLiveReader(host="192.168.100.102")
+        mock_proto = AsyncMock()
+        mock_inverter = AsyncMock()
+        mock_inverter._protocol = mock_proto
+        mock_inverter.read_runtime_data.side_effect = RuntimeError("DTLS read failed")
+        reader._inverter = mock_inverter
+
+        with pytest.raises(RuntimeError, match="DTLS read failed"):
+            await reader.fetch_telemetry()
+
+        assert reader._inverter is None
+        mock_proto.close.assert_awaited_once()
+
+        # Explicit close() also resets a cached inverter cleanly
+        mock_proto2 = AsyncMock()
+        mock_inverter2 = AsyncMock()
+        mock_inverter2._protocol = mock_proto2
+        reader._inverter = mock_inverter2
+        await reader.close()
+        assert reader._inverter is None
+        mock_proto2.close.assert_awaited_once()
+
+    import asyncio
+    asyncio.run(_run())
+
+
+def test_goodwe_live_reader_smart_meter_totals_optional():
+    async def _run():
+        reader = GoodWeLiveReader(host="192.168.100.102")
+        mock_inverter = AsyncMock()
+        mock_inverter.model_name = "GW6000ES20"
+        mock_inverter.serial_number = "9010KESC253L0146"
+
+        mock_inverter.read_runtime_data.return_value = {
+            "vgrid": 240.0,
+            "meter_e_total_exp": 5630.6,
+            "meter_e_total_imp": 10888.1,
+        }
+        with patch.object(reader, "_get_connected_inverter", return_value=mock_inverter):
+            t = await reader.fetch_telemetry()
+            assert t.meter_total_export_kwh == pytest.approx(5630.6)
+            assert t.meter_total_import_kwh == pytest.approx(10888.1)
+
+        mock_inverter.read_runtime_data.return_value = {
+            "vgrid": 240.0,
+            "meter_e_total_exp": None,
+        }
+        with patch.object(reader, "_get_connected_inverter", return_value=mock_inverter):
+            t = await reader.fetch_telemetry()
+            assert t.meter_total_export_kwh is None
+            assert t.meter_total_import_kwh is None
 
     import asyncio
     asyncio.run(_run())

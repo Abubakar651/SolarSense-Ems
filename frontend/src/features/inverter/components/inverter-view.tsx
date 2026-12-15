@@ -94,7 +94,7 @@ export function InverterView({ result }: { result: InverterReading }) {
       <div className="card" style={{ marginTop: 'var(--sp-4)' }}>
         <CardHeader title="Energy flow" />
         <div className="flow">
-          <FlowDiagram {...flowValues(data)} />
+          <FlowDiagram {...flowValues(data)} decimals={2} />
         </div>
       </div>
       <div className="g-3 grid" style={{ marginTop: 'var(--sp-4)' }}>

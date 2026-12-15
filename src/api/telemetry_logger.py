@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import logging
 import threading
 import uuid
@@ -75,6 +75,8 @@ def sample_from_telemetry(site_id: uuid.UUID, telemetry: GoodWeLiveTelemetryDTO)
         battery_power_w=telemetry.battery_power_w,
         battery_soc_pct=telemetry.battery_soc_pct,
         is_blackout=telemetry.is_blackout,
+        meter_total_export_kwh=telemetry.meter_total_export_kwh,
+        meter_total_import_kwh=telemetry.meter_total_import_kwh,
     )
 
 
@@ -105,6 +107,75 @@ def connected_sites(session_factory: sessionmaker[Session]) -> list[tuple[uuid.U
             )
         ).all()
     return [(site_id, host, serial) for site_id, host, serial in rows]
+
+
+def meter_day_baseline(
+    session_factory: sessionmaker[Session],
+    site_id: uuid.UUID,
+    local_day_start: datetime,
+) -> tuple[float, float] | None:
+    """
+    Returns (meter_total_export_kwh, meter_total_import_kwh) at the start of the local day.
+
+    Uses the latest reading from the prior 24 hours up to local midnight; if none exists, accepts
+    the earliest sample within 15 minutes after midnight so mid-day startups do not reset daily totals.
+    """
+    day_utc = local_day_start.astimezone(timezone.utc)
+    prior_start = day_utc - timedelta(hours=24)
+    grace_end = day_utc + timedelta(minutes=15)
+    with _store_lock, session_factory() as session:
+        prior = session.execute(
+            select(InverterSample.meter_total_export_kwh, InverterSample.meter_total_import_kwh)
+            .where(
+                InverterSample.site_id == site_id,
+                InverterSample.meter_total_export_kwh.is_not(None),
+                InverterSample.meter_total_import_kwh.is_not(None),
+                InverterSample.recorded_at >= prior_start,
+                InverterSample.recorded_at <= day_utc,
+            )
+            .order_by(InverterSample.recorded_at.desc())
+            .limit(1)
+        ).first()
+        if prior is not None:
+            return (float(prior.meter_total_export_kwh), float(prior.meter_total_import_kwh))
+
+        early = session.execute(
+            select(InverterSample.meter_total_export_kwh, InverterSample.meter_total_import_kwh)
+            .where(
+                InverterSample.site_id == site_id,
+                InverterSample.meter_total_export_kwh.is_not(None),
+                InverterSample.meter_total_import_kwh.is_not(None),
+                InverterSample.recorded_at > day_utc,
+                InverterSample.recorded_at <= grace_end,
+            )
+            .order_by(InverterSample.recorded_at.asc())
+            .limit(1)
+        ).first()
+        if early is not None:
+            return (float(early.meter_total_export_kwh), float(early.meter_total_import_kwh))
+    return None
+
+
+def resolve_today_grid_energy(
+    telemetry: GoodWeLiveTelemetryDTO,
+    baseline: tuple[float, float] | None,
+) -> tuple[float, float]:
+    """
+    Resolves today's (export_kwh, import_kwh) using smart-meter midnight deltas when available,
+    falling back to inverter AC-port daily registers before the first midnight baseline is recorded.
+    """
+    if (
+        baseline is not None
+        and telemetry.meter_total_export_kwh is not None
+        and telemetry.meter_total_import_kwh is not None
+        and telemetry.meter_total_export_kwh >= baseline[0]
+        and telemetry.meter_total_import_kwh >= baseline[1]
+    ):
+        return (
+            round(telemetry.meter_total_export_kwh - baseline[0], 2),
+            round(telemetry.meter_total_import_kwh - baseline[1], 2),
+        )
+    return (telemetry.today_export_kwh, telemetry.today_import_kwh)
 
 
 def load_samples(

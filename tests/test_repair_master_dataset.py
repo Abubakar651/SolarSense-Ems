@@ -135,7 +135,7 @@ def test_reconstruction_matches_portal_daily_log_and_physics():
 @pytest.mark.skipif(not MASTER.exists(), reason="master dataset not built")
 def test_master_dataset_night_solar_is_exactly_zero_and_complete():
     a = verify_master(MASTER)
-    assert a["rows"] == 11_136
+    assert a["rows"] == 11_976
     assert a["solar_nulls"] == 0
     assert a["night_rows_with_solar"] == 0                           # GHI == 0  =>  solar == 0.0
     assert a["max_hourly_kw"] <= ARRAY_KWP + 1e-9

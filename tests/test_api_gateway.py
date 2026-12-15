@@ -56,7 +56,7 @@ def test_health_check(client):
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "healthy"
-    assert data["dataset_rows"] == 11136
+    assert data["dataset_rows"] == 11976
     assert data["solver_warmed_up"] is True
 
 
@@ -182,9 +182,9 @@ def test_get_available_dates_endpoint(client):
     assert response.status_code == 200
     data = response.json()
     assert data["min_date"] == "2025-07-01"
-    assert data["max_date"] == "2026-10-07"
-    assert data["total_days"] == 464
-    assert data["total_hours"] == 11136
+    assert data["max_date"] == "2026-11-11"
+    assert data["total_days"] == 499
+    assert data["total_hours"] == 11976
     assert len(data["preset_dates"]) >= 5
 
 

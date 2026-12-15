@@ -40,8 +40,8 @@ def repo() -> EMSDataRepository:
 def test_repository_invariants(repo: EMSDataRepository):
     """Verifies row counts, date bounds, and timezone consistency."""
     meta = repo.get_metadata()
-    assert meta["total_records"] == 11136, "Dataset must have exactly 11,136 hourly rows (464 days)"
-    assert meta["total_days"] == 464, "Total unique days must equal 464"
+    assert meta["total_records"] == 11976, "Dataset must have exactly 11,976 hourly rows (499 days)"
+    assert meta["total_days"] == 499, "Total unique days must equal 499"
     assert meta["sanctioned_load_kw"] >= 5.0, "Sanctioned capacity ceiling must be at least 5 kW"
 
 
@@ -323,4 +323,19 @@ def test_ml_causal_lag_features(repo: EMSDataRepository):
     assert "rolling_mean_7d_lag24" in load_splits.feature_names
     assert "factory_load_kw_lag_24h" in load_splits.feature_names
     assert load_splits.train_features["lag_24h"].null_count() == 0
+
+
+def test_parquet_cache_invalidates_when_csv_is_newer(tmp_path):
+    """Stale Parquet caches older than the CSV must automatically recompile."""
+    import os, time
+    src_csv = tmp_path / "master.csv"
+    src_pq = tmp_path / "master.parquet"
+    pl.read_csv("data/processed/master_ems_timeseries.csv", infer_schema_length=20000).write_csv(src_csv)
+    # Write a truncated stale parquet and backdate it relative to CSV
+    pl.read_csv(src_csv, infer_schema_length=20000).head(24).write_parquet(src_pq)
+    old_t = time.time() - 120
+    os.utime(src_pq, (old_t, old_t))
+    rebuilt = EMSDataRepository(csv_path=src_csv, parquet_path=src_pq)
+    assert rebuilt._df.height == 11976
+    assert src_pq.stat().st_mtime >= src_csv.stat().st_mtime
 

@@ -48,7 +48,14 @@ from src.api.site_sizing import OptimizerPool, SiteSizes, battery_for, scale_sol
 from src.api.site_soiling import EXPORT_SHARE_DAYS, export_share, lost_kwh_value_pkr
 from src.api.telemetry_history import daily_energy
 from src.api.mail.sender import ConsoleEmailSender, EmailSender, ResendEmailSender
-from src.api.telemetry_logger import ReaderPool, load_samples, run_inverter_logger, serial_matches
+from src.api.telemetry_logger import (
+    ReaderPool,
+    load_samples,
+    meter_day_baseline,
+    resolve_today_grid_energy,
+    run_inverter_logger,
+    serial_matches,
+)
 from src.api.user_site import MySite, UserSite
 from src.api.routers import account as account_router
 from src.api.routers import alerts as alerts_router
@@ -446,7 +453,7 @@ async def optimize_dispatch(request: OptimizationRequest, site: MySite):
 async def stream_backtest(
     site: MySite,
     start_date: str = Query("2025-07-01", description="Backtest start date (YYYY-MM-DD)"),
-    days: int = Query(7, ge=1, le=463, description="Consecutive simulation days to step through"),
+    days: int = Query(7, ge=1, le=498, description="Consecutive simulation days to step through"),
     use_forecasts: bool = Query(False, description="True = ML forecasts; False = ground truth"),
 ):
     """
@@ -533,7 +540,7 @@ def _compute_soiling_status(
     if date_str not in soiling_map:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Date '{date_str}' not found in calibrated soiling table (2025-07-01 to 2026-10-26).",
+            detail=f"Date '{date_str}' not found in calibrated soiling table (2025-07-01 to 2026-11-11).",
         )
 
     row = soiling_map[date_str]
@@ -1321,6 +1328,16 @@ async def get_inverter_live(site: MySite):
         t = await reader.fetch_telemetry()
         if not serial_matches(t, site.inverter_serial):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="inverter_serial_mismatch")
+        if t.meter_total_export_kwh is not None and t.meter_total_import_kwh is not None:
+            local_day_start = datetime.fromisoformat(t.timestamp_iso).astimezone(PKT_TZ).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            baseline = await asyncio.to_thread(
+                meter_day_baseline, app.state.read_session_factory, site.site_id, local_day_start
+            )
+            today_export_kwh, today_import_kwh = resolve_today_grid_energy(t, baseline)
+        else:
+            today_export_kwh, today_import_kwh = t.today_export_kwh, t.today_import_kwh
         return InverterLiveResponse(
             timestamp_iso=t.timestamp_iso,
             model_name=t.model_name,
@@ -1346,8 +1363,8 @@ async def get_inverter_live(site: MySite):
             backup_power_w=t.backup_power_w,
             work_mode=t.work_mode,
             today_pv_kwh=t.today_pv_kwh,
-            today_export_kwh=t.today_export_kwh,
-            today_import_kwh=t.today_import_kwh,
+            today_export_kwh=today_export_kwh,
+            today_import_kwh=today_import_kwh,
             today_load_kwh=t.today_load_kwh,
             today_battery_charge_kwh=t.today_battery_charge_kwh,
             today_battery_discharge_kwh=t.today_battery_discharge_kwh,

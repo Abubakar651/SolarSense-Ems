@@ -69,7 +69,7 @@ export function DashboardLive({
               OFFLINE_VALUE
             ) : (
               <>
-                <CountUp value={snap.solarKw.toFixed(1)} />
+                <CountUp value={snap.solarKw.toFixed(snap.source === 'live' ? 2 : 1)} />
                 <small>kW</small>
               </>
             )

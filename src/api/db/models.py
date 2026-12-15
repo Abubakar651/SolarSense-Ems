@@ -185,6 +185,8 @@ class InverterSample(Base):
     battery_power_w: Mapped[float] = mapped_column(Float, nullable=False)
     battery_soc_pct: Mapped[float] = mapped_column(Float, nullable=False)
     is_blackout: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    meter_total_export_kwh: Mapped[float | None] = mapped_column(Float, nullable=True)
+    meter_total_import_kwh: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class PanelWash(Base):

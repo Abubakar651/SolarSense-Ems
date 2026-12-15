@@ -311,20 +311,30 @@ class EMSDataRepository:
 
     def _load_or_compile_canonical(self, force_reload: bool) -> pl.DataFrame:
         """
-        Loads cached Parquet if present; otherwise ingests CSV, sanitizes dtypes,
-        normalizes timezones, and writes an optimized ZSTD Parquet file for instant cold starts.
+        Loads cached Parquet if present and fresher than the source CSV; otherwise ingests
+        CSV, sanitizes dtypes, normalizes timezones, and writes an optimized ZSTD Parquet.
         """
-        if self.parquet_path.exists() and not force_reload:
+        use_cache = (
+            self.parquet_path.exists()
+            and not force_reload
+            and (
+                not self.csv_path.exists()
+                or self.parquet_path.stat().st_mtime >= self.csv_path.stat().st_mtime
+            )
+        )
+        if use_cache:
             df = pl.read_parquet(self.parquet_path)
-        else:
-            if not self.csv_path.exists():
-                raise FileNotFoundError(
-                    f"Master EMS dataset not found at '{self.csv_path}'. "
-                    f"Run 'src/data_engineering/build_master_feature_store.py' first."
-                )
-            df = self._ingest_and_clean_csv(self.csv_path)
-            self.parquet_path.parent.mkdir(parents=True, exist_ok=True)
-            df.write_parquet(self.parquet_path, compression="zstd")
+            if df.height == 11976 or not self.csv_path.exists():
+                return df.sort("timestamp").rechunk()
+
+        if not self.csv_path.exists():
+            raise FileNotFoundError(
+                f"Master EMS dataset not found at '{self.csv_path}'. "
+                f"Run 'src/data_engineering/compile_499d_master_dataset.py' first."
+            )
+        df = self._ingest_and_clean_csv(self.csv_path)
+        self.parquet_path.parent.mkdir(parents=True, exist_ok=True)
+        df.write_parquet(self.parquet_path, compression="zstd")
 
         # Guarantee contiguous memory layout for zero-copy numpy conversions
         return df.sort("timestamp").rechunk()
@@ -333,12 +343,20 @@ class EMSDataRepository:
         """Reads raw CSV, fixes casting quirks, and enforces Asia/Karachi timezone."""
         raw = pl.read_csv(path)
 
-        # Parse timestamp and localize to Asia/Karachi
-        df = raw.with_columns(
+        # Parse timestamp (supports both naive "%Y-%m-%d %H:%M:%S" and ISO offset strings)
+        naive_ts = pl.col("timestamp").str.to_datetime("%Y-%m-%d %H:%M:%S", strict=False).dt.replace_time_zone("Asia/Karachi")
+        iso_ts = (
             pl.col("timestamp")
-            .str.to_datetime("%Y-%m-%d %H:%M:%S")
-            .dt.replace_time_zone("Asia/Karachi")
-            .alias("timestamp")
+            .str.to_datetime("%Y-%m-%dT%H:%M:%S%.f%z", strict=False)
+            .dt.convert_time_zone("Asia/Karachi")
+        )
+        iso_short_ts = (
+            pl.col("timestamp")
+            .str.to_datetime("%Y-%m-%dT%H:%M:%S%z", strict=False)
+            .dt.convert_time_zone("Asia/Karachi")
+        )
+        df = raw.with_columns(
+            pl.coalesce([naive_ts, iso_ts, iso_short_ts]).alias("timestamp")
         )
 
         # Ensure correct numeric types across all core telemetry columns
@@ -350,7 +368,7 @@ class EMSDataRepository:
             pl.col("rain_mm").cast(pl.Float64).fill_null(0.0),
             pl.col("wind_ms").cast(pl.Float64).fill_null(0.0),
             pl.col("humidity_pct").cast(pl.Float64).fill_null(50.0),
-            pl.col("factory_load_kw").cast(pl.Float64).fill_null(200.0),
+            pl.col("factory_load_kw").cast(pl.Float64).fill_null(0.5),
             pl.col("grid_import_kw").cast(pl.Float64).fill_null(0.0),
             pl.col("diesel_import_kw").cast(pl.Float64).fill_null(0.0),
             pl.col("outage_flag").cast(pl.Int8).fill_null(0),
@@ -379,18 +397,21 @@ class EMSDataRepository:
 
     def _validate_invariants(self) -> None:
         """Physical integrity check to detect timestamp shifts or corrupted data."""
-        if self._df.height != 11136:
+        if self._df.height != 11976:
             raise ValueError(
-                f"Data integrity violation: Expected 11,136 hourly rows (464 days), got {self._df.height}"
+                f"Data integrity violation: Expected 11,976 hourly rows (499 days), got {self._df.height}"
             )
 
-        # Verify zero solar generation at night
+        # Verify zero solar generation at night (both GHI <= 0 and astronomical night 20:00–04:00 PKT)
         night_solar = (
-            self._df.filter((pl.col("ghi_wm2") == 0.0) & (pl.col("effective_solar_kw") > 0.0))
+            self._df.filter(
+                ((pl.col("ghi_wm2") <= 0.0) | (pl.col("timestamp").dt.hour() >= 20) | (pl.col("timestamp").dt.hour() < 4))
+                & (pl.col("effective_solar_kw") > 0.0)
+            )
             .height
         )
         if night_solar > 0:
-            raise ValueError(f"Physics invariant broken: {night_solar} hours have solar > 0 at GHI == 0")
+            raise ValueError(f"Physics invariant broken: {night_solar} hours have solar > 0 at night / GHI <= 0")
 
     # -----------------------------------------------------------------
     # Core Accessor: Optimization Horizon Slice (Solver Ready)

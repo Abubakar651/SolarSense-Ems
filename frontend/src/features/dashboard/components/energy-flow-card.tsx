@@ -42,9 +42,13 @@ export function EnergyFlowCard({ snap }: { snap: DashboardSnapshot }) {
       />
       <div className="flow" id="flow">
         {view === 'house' ? (
-          <HouseFlow {...snap} gridDown={snap.grid.tone === 'bad'} />
+          <HouseFlow
+            {...snap}
+            decimals={snap.source === 'live' ? 2 : 1}
+            gridDown={snap.grid.tone === 'bad'}
+          />
         ) : (
-          <FlowDiagram {...snap} />
+          <FlowDiagram {...snap} decimals={snap.source === 'live' ? 2 : 1} />
         )}
       </div>
       <p className="sr-only" id="flow-sum">

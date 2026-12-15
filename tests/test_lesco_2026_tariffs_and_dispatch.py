@@ -488,3 +488,19 @@ def test_milp_dispatch_single_phase_zero_export_and_200_unit_protected_guardrail
     assert res_slab.projected_month_to_date_import_kwh <= 300.0 + 1e-4
     assert res_slab.slab_cliff_penalty_pkr == Decimal("0.00")
 
+
+def test_legacy_tariff_engine_respects_seasonal_peak_windows_for_a1_tou() -> None:
+    """Verifies LescoTariffEngine no longer hardcodes 18-22h for A1_ToU across seasons."""
+    from datetime import datetime
+    from src.optimizer.tariff_engine import LescoTariffEngine
+
+    legacy = LescoTariffEngine()
+    # July (Summer peak 19:00-23:00): 18:30 is off-peak, 19:30 and 22:30 are peak
+    assert legacy.get_base_rate_pkr(datetime(2026, 7, 15, 18, 30), "A1_ToU") == pytest.approx(34.53)
+    assert legacy.get_base_rate_pkr(datetime(2026, 7, 15, 19, 30), "A1_ToU") == pytest.approx(46.85)
+    assert legacy.get_base_rate_pkr(datetime(2026, 7, 15, 22, 30), "A1_ToU") == pytest.approx(46.85)
+    # January (Winter peak 17:00-21:00): 17:30 is peak, 21:30 is off-peak
+    assert legacy.get_base_rate_pkr(datetime(2026, 1, 15, 17, 30), "A1_ToU") == pytest.approx(46.85)
+    assert legacy.get_base_rate_pkr(datetime(2026, 1, 15, 21, 30), "A1_ToU") == pytest.approx(34.53)
+
+

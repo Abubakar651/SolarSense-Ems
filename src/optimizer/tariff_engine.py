@@ -66,7 +66,7 @@ class LescoTariffEngine:
         """
         if category == "A1_ToU":
             t_info = self.schedule["residential_tariffs"]["A1_ToU"]
-            is_res_peak = 18 <= dt.hour < 22
+            is_res_peak = self.is_peak_hour(dt)
             return float(t_info["base_peak_rate_pkr_per_kwh"] if is_res_peak else t_info["base_off_peak_rate_pkr_per_kwh"])
         elif category in self.schedule["industrial_tariffs"]:
             t_info = self.schedule["industrial_tariffs"][category]
@@ -80,7 +80,7 @@ class LescoTariffEngine:
         Calculates the exact marginal cost per kWh at a specific timestamp.
         Includes base variable rate + FCA + QTA + FC Surcharge + ED + GST.
         """
-        is_peak = (18 <= dt.hour < 22) if category == "A1_ToU" else self.is_peak_hour(dt)
+        is_peak = self.is_peak_hour(dt)
 
         if category in self.schedule["industrial_tariffs"]:
             t_info = self.schedule["industrial_tariffs"][category]

@@ -9,6 +9,7 @@ export interface FlowValues {
   gridKw: number;
   exportKw: number;
   soc: number;
+  decimals?: 1 | 2;
 }
 
 export const MAX_KW_FOR_SPEED = 6;
@@ -24,20 +25,21 @@ export function flowDescription({
   dischargeKw = 0,
   gridKw,
   exportKw,
+  decimals = 1,
 }: FlowValues): string {
   const battery =
     chargeKw > 0
-      ? `Battery charging ${chargeKw.toFixed(1)}`
+      ? `Battery charging ${chargeKw.toFixed(decimals)}`
       : dischargeKw > 0
-        ? `Battery discharging ${dischargeKw.toFixed(1)}`
+        ? `Battery discharging ${dischargeKw.toFixed(decimals)}`
         : 'Battery idle';
   const grid =
     gridKw > 0
-      ? `importing ${gridKw.toFixed(1)}`
+      ? `importing ${gridKw.toFixed(decimals)}`
       : exportKw > 0
-        ? `exporting ${exportKw.toFixed(1)}`
+        ? `exporting ${exportKw.toFixed(decimals)}`
         : 'idle';
-  return `Energy flow. Solar produces ${solarKw.toFixed(1)} kilowatts. Home uses ${loadKw.toFixed(1)}. ${battery}. Grid ${grid}.`;
+  return `Energy flow. Solar produces ${solarKw.toFixed(decimals)} kilowatts. Home uses ${loadKw.toFixed(decimals)}. ${battery}. Grid ${grid}.`;
 }
 
 function Node({ x, y, icon, on }: { x: number; y: number; icon: IconName; on: boolean }) {
@@ -82,17 +84,22 @@ export function FlowDiagram({
   gridKw,
   exportKw,
   soc,
+  decimals = 1,
 }: FlowValues) {
   const gridActive = gridKw > 0 || exportKw > 0;
   const gridValue =
-    gridKw > 0 ? `${gridKw.toFixed(1)} kW` : exportKw > 0 ? `${exportKw.toFixed(1)} kW` : 'Idle';
+    gridKw > 0
+      ? `${gridKw.toFixed(decimals)} kW`
+      : exportKw > 0
+        ? `${exportKw.toFixed(decimals)} kW`
+        : 'Idle';
   const discharging = dischargeKw > 0 && chargeKw === 0;
   const batteryActive = chargeKw > 0 || dischargeKw > 0;
   const batteryValue =
     chargeKw > 0
-      ? `+${chargeKw.toFixed(1)} kW`
+      ? `+${chargeKw.toFixed(decimals)} kW`
       : dischargeKw > 0
-        ? `-${dischargeKw.toFixed(1)} kW`
+        ? `-${dischargeKw.toFixed(decimals)} kW`
         : '0 kW';
 
   return (
@@ -107,6 +114,7 @@ export function FlowDiagram({
         gridKw,
         exportKw,
         soc,
+        decimals,
       })}
     >
       <Flow d="M180 68 V118" on={solarKw > 0} kw={solarKw} />
@@ -127,14 +135,14 @@ export function FlowDiagram({
         Solar
       </text>
       <text className="nv" x="222" y="50">
-        {`${solarKw.toFixed(1)} kW`}
+        {`${solarKw.toFixed(decimals)} kW`}
       </text>
       <Node x={180} y={150} icon="home" on />
       <text className="nl" x="180" y="202" textAnchor="middle">
         Home
       </text>
       <text className="nv" x="180" y="220" textAnchor="middle">
-        {`${loadKw.toFixed(1)} kW`}
+        {`${loadKw.toFixed(decimals)} kW`}
       </text>
       <Node x={50} y={150} icon="grid" on={gridActive} />
       <text className="nl" x="50" y="202" textAnchor="middle">

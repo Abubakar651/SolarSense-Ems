@@ -49,12 +49,13 @@ from src.api.site_soiling import EXPORT_SHARE_DAYS, export_share, lost_kwh_value
 from src.api.telemetry_history import daily_energy
 from src.api.mail.sender import ConsoleEmailSender, EmailSender, ResendEmailSender
 from src.api.telemetry_logger import (
-    ReaderPool,
+    InverterNotConfiguredError,
+    InverterSerialMismatchError,
+    fetch_site_telemetry,
     load_samples,
     meter_day_baseline,
     resolve_today_grid_energy,
     run_inverter_logger,
-    serial_matches,
 )
 from src.api.user_site import MySite, UserSite
 from src.api.routers import account as account_router
@@ -94,7 +95,7 @@ from src.data_engineering.feature_store import (
     EMSDataRepository,
     TariffPolicy,
 )
-from src.data_engineering.goodwe_live_reader import GoodWeLiveReader
+from src.data_engineering.goodwe_cloud_reader import GoodWeCloudReader
 from src.optimizer.milp_solver import (
     BESSConfig,
     DispatchResultDTO,
@@ -161,8 +162,8 @@ async def lifespan(app: FastAPI):
     app.state.soiling_map = _load_soiling_lookup(SOILING_CSV_PATH)
     app.state.vision_monitor = None
     app.state.vision_lock = threading.Lock()
-    # One reader per inverter address: each site's own inverter, never another's.
-    app.state.inverter_readers = ReaderPool()
+    cloud_cfg = SETTINGS.sems_cloud_config()
+    app.state.sems_cloud_reader = GoodWeCloudReader(cloud_cfg) if cloud_cfg is not None else None
 
     init_account_state(app)
 
@@ -198,9 +199,13 @@ async def lifespan(app: FastAPI):
         )
     )._get_dpp_bundle(24)
     logger_task = None
-    if SETTINGS.inverter_poll_seconds > 0:
+    if SETTINGS.inverter_poll_seconds > 0 and app.state.sems_cloud_reader is not None:
         logger_task = asyncio.create_task(
-            run_inverter_logger(app.state.inverter_readers, app.state.session_factory, SETTINGS.inverter_poll_seconds)
+            run_inverter_logger(
+                app.state.session_factory,
+                SETTINGS.inverter_poll_seconds,
+                cloud_reader=app.state.sems_cloud_reader,
+            )
         )
     try:
         yield
@@ -209,6 +214,8 @@ async def lifespan(app: FastAPI):
             logger_task.cancel()
             with suppress(asyncio.CancelledError):
                 await logger_task
+        if app.state.sems_cloud_reader is not None:
+            await app.state.sems_cloud_reader.close()
         await weather_client.aclose()
         app.state.engine.dispose()
 
@@ -229,6 +236,8 @@ def init_account_state(target: FastAPI) -> None:
     target.state.email_sender = _email_sender()
     target.state.rate_limiter = RateLimiter()
     target.state.token_versions = TokenVersionCache()
+    if not hasattr(target.state, "sems_cloud_reader"):
+        target.state.sems_cloud_reader = None
 
 
 app = FastAPI(
@@ -1318,16 +1327,15 @@ async def compare_prosumer_v2(request: ProsumerCompareRequest):
 @app.get("/api/v2/inverter/live", response_model=InverterLiveResponse, tags=["Hardware Integration"])
 async def get_inverter_live(site: MySite):
     """
-    Live telemetry from the signed-in user's own inverter, at the address saved in their settings.
-    404 inverter_not_configured until an address is saved; 503 when the inverter doesn't answer.
+    Live telemetry from the signed-in user's GoodWe SEMS+ cloud station.
+    404 inverter_not_configured when SEMS+ cloud is not configured for this site's serial;
+    503 when SEMS+ cloud cannot be reached.
     """
-    if site.inverter_host is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="inverter_not_configured")
-    reader: GoodWeLiveReader = app.state.inverter_readers.get(site.inverter_host)
     try:
-        t = await reader.fetch_telemetry()
-        if not serial_matches(t, site.inverter_serial):
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="inverter_serial_mismatch")
+        t = await fetch_site_telemetry(
+            serial=site.inverter_serial,
+            cloud_reader=getattr(app.state, "sems_cloud_reader", None),
+        )
         if t.meter_total_export_kwh is not None and t.meter_total_import_kwh is not None:
             local_day_start = datetime.fromisoformat(t.timestamp_iso).astimezone(PKT_TZ).replace(
                 hour=0, minute=0, second=0, microsecond=0
@@ -1371,6 +1379,10 @@ async def get_inverter_live(site: MySite):
             inverter_temp_air_c=t.inverter_temp_air_c,
             inverter_temp_radiator_c=t.inverter_temp_radiator_c,
         )
+    except InverterNotConfiguredError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="inverter_not_configured")
+    except InverterSerialMismatchError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="inverter_serial_mismatch")
     except HTTPException:
         raise
     except Exception as e:

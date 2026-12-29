@@ -14,9 +14,10 @@ const CONFIRM_RULES = [rules.required(), rules.match('pw-new')];
 
 interface SecurityPanelProps {
   changePassword: (input: { current: string; next: string }) => Promise<ActionResult>;
+  email?: string;
 }
 
-export function SecurityPanel({ changePassword }: SecurityPanelProps) {
+export function SecurityPanel({ changePassword, email }: SecurityPanelProps) {
   const toast = useToast();
   const [pending, setPending] = useState(false);
 
@@ -41,6 +42,16 @@ export function SecurityPanel({ changePassword }: SecurityPanelProps) {
       <div className="card">
         <h2 style={{ marginBottom: 'var(--sp-4)' }}>Change password</h2>
         <ValidatedForm onValid={(form) => void submit(form)}>
+          <input
+            type="text"
+            name="username"
+            autoComplete="username"
+            value={email ?? ''}
+            readOnly
+            tabIndex={-1}
+            aria-hidden="true"
+            className="sr-only"
+          />
           <Field
             id="pw-cur"
             label="Current password"

@@ -354,3 +354,108 @@ details.alt summary {
   font-weight: 500;
   min-height: 24px;
 }
+
+/* ---------- Rooftop CCTV Vision Card ---------- */
+.cctv-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: var(--sp-5);
+  align-items: start;
+}
+.cctv-stage {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: #0f172a;
+}
+.cctv-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #0f172a;
+}
+.cctv-hud {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.82), rgba(15, 23, 42, 0));
+  pointer-events: none;
+  flex-wrap: wrap;
+}
+.cctv-cam {
+  color: #f8fafc;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.cctv-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+.cctv-diag {
+  display: grid;
+  gap: var(--sp-4);
+}
+.cctv-verdict {
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--well);
+}
+.cctv-verdict-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+.cctv-probs {
+  display: grid;
+  gap: 8px;
+}
+.cctv-prob-row {
+  display: grid;
+  gap: 4px;
+}
+.cctv-prob-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.8125rem;
+}
+.cctv-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+.cctv-metric {
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.cctv-metric-lbl {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.cctv-metric-val {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 2px;
+}
+@media (max-width: 960px) {
+  .cctv-grid {
+    grid-template-columns: 1fr;
+  }
+}

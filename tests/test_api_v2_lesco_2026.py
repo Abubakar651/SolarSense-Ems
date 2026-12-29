@@ -13,7 +13,7 @@ from src.api.db.models import Base, Site, User
 from src.api.deps import CurrentUser, get_current_user
 from src.api.main import app
 from src.api.user_site import STATION_CODE
-from src.api.telemetry_logger import ReaderPool
+from src.data_engineering.goodwe_cloud_reader import GoodWeCloudError, SEMSCloudConfig
 from src.data_engineering.goodwe_live_reader import GoodWeLiveTelemetryDTO
 
 
@@ -203,42 +203,63 @@ LIVE_DTO = GoodWeLiveTelemetryDTO(
 )
 
 
-class _FakeReader:
-    """Answers for one inverter address; the pool records which addresses were read."""
+class _FakeCloudReader:
+    """Fake SEMS+ cloud reader recording calls and returning a fixed or failing DTO."""
 
-    def __init__(self, host: str, reads: list[str]) -> None:
-        self.host = host
+    def __init__(
+        self,
+        serial: str,
+        reads: list[str],
+        *,
+        dto: GoodWeLiveTelemetryDTO | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.config = SEMSCloudConfig(
+            account="owner@example.com",
+            password_encoded="hash",
+            station_id="064f10e9-b719-437d-996a-203937c0ba9b",
+            serial_number=serial,
+        )
         self._reads = reads
+        self._dto = dto or replace(
+            LIVE_DTO,
+            serial_number=serial,
+            model_name="GW10K-ES-C10",
+            battery_soc_pct=100.0,
+            is_blackout=False,
+            is_grid_connected=True,
+            total_pv_power_w=3224.21,
+        )
+        self._error = error
 
     async def fetch_telemetry(self) -> GoodWeLiveTelemetryDTO:
-        self._reads.append(self.host)
-        return replace(LIVE_DTO, serial_number=f"SN-{self.host}")
+        self._reads.append(self.config.serial_number)
+        if self._error is not None:
+            raise self._error
+        return self._dto
 
 
 @pytest.fixture
 def inverter_reads(client):
-    """Fresh tables and a reader pool of fakes; yields the list of inverter addresses that were read."""
+    """Fresh tables and a fake SEMS+ cloud reader; yields the list of cloud serials queried."""
     Base.metadata.drop_all(app.state.engine)
     Base.metadata.create_all(app.state.engine)
     reads: list[str] = []
-    real_pool = app.state.inverter_readers
-    app.state.inverter_readers = ReaderPool(make_reader=lambda host: _FakeReader(host, reads))
+    real_cloud = getattr(app.state, "sems_cloud_reader", None)
+    app.state.sems_cloud_reader = _FakeCloudReader("9010KESC253L0146", reads)
     yield reads
-    app.state.inverter_readers = real_pool
+    app.state.sems_cloud_reader = real_cloud
     app.dependency_overrides.pop(get_current_user, None)
 
 
-def _sign_in_with_site(inverter_host, inverter_serial=None):
-    """
-    A new user with a site at `inverter_host` (None: not connected), signed in for the next requests. The
-    site's serial defaults to the one the fake inverter at that address reports.
-    """
+def _sign_in_with_site(inverter_host, inverter_serial="9010KESC253L0146"):
+    """A new user with a site saved in DB, signed in for the next requests."""
     user_id = uuid.uuid4()
     with app.state.session_factory() as session:
         session.add(User(id=user_id, email=f"{user_id}@example.com", password_hash="x", name="Owner"))
         session.add(Site(
             user_id=user_id, name="Home", address="Johar Town", city="Lahore", pv_kwp=Decimal("7.02"),
-            battery_kwh=Decimal("5.12"), inverter_make="GoodWe", inverter_serial=inverter_serial or f"SN-{inverter_host}",
+            battery_kwh=Decimal("5.12"), inverter_make="GoodWe", inverter_serial=inverter_serial,
             inverter_host=inverter_host, tariff_category="TOU_A1B",
             prosumer_regime="GRANDFATHERED_NET_METERING", sanctioned_load_kw=Decimal("10"),
         ))
@@ -246,37 +267,54 @@ def _sign_in_with_site(inverter_host, inverter_serial=None):
     app.dependency_overrides[get_current_user] = lambda: CurrentUser(id=user_id, token_version=0)
 
 
-def test_v2_inverter_live_endpoint(client, inverter_reads):
-    _sign_in_with_site("192.168.1.50")
+def test_v2_inverter_live_endpoint_reads_cloud_regardless_of_host(client, inverter_reads):
+    _sign_in_with_site(None, inverter_serial="9010KESC253L0146")
     r = client.get("/api/v2/inverter/live")
     assert r.status_code == 200
     data = r.json()
-    assert data["model_name"] == "GW6000ES20"
-    assert data["serial_number"] == "SN-192.168.1.50"
-    assert data["battery_soc_pct"] == 88.0
-    assert data["is_blackout"] is True
-    assert data["is_grid_connected"] is False
-    assert inverter_reads == ["192.168.1.50"]
+    assert data["model_name"] == "GW10K-ES-C10"
+    assert data["serial_number"] == "9010KESC253L0146"
+    assert data["battery_soc_pct"] == 100.0
+    assert data["total_pv_power_w"] == 3224.21
+    assert data["is_blackout"] is False
+    assert data["is_grid_connected"] is True
+    assert inverter_reads == ["9010KESC253L0146"]
 
 
-def test_v2_inverter_live_reads_only_the_callers_own_inverter(client, inverter_reads):
-    _sign_in_with_site("192.168.1.50")
-    _sign_in_with_site("10.0.0.7")
-    assert client.get("/api/v2/inverter/live").json()["serial_number"] == "SN-10.0.0.7"
-    assert inverter_reads == ["10.0.0.7"]
+def test_v2_inverter_live_blocks_other_tenant_serial(client, inverter_reads):
+    _sign_in_with_site("192.168.1.50", inverter_serial="OTHER-USER-SN")
+    r = client.get("/api/v2/inverter/live")
+    assert r.status_code == 404 and r.json()["detail"] == "inverter_not_configured"
+    assert inverter_reads == []
 
 
-def test_v2_inverter_live_refuses_an_inverter_with_another_serial(client, inverter_reads):
-    _sign_in_with_site("192.168.1.50", inverter_serial="SOMEONE-ELSE")
+def test_v2_inverter_live_unconfigured_cloud_returns_404(client, inverter_reads):
+    app.state.sems_cloud_reader = None
+    _sign_in_with_site("192.168.1.50", inverter_serial="9010KESC253L0146")
+    r = client.get("/api/v2/inverter/live")
+    assert r.status_code == 404 and r.json()["detail"] == "inverter_not_configured"
+
+
+def test_v2_inverter_live_refuses_returned_serial_mismatch(client, inverter_reads):
+    app.state.sems_cloud_reader = _FakeCloudReader(
+        "9010KESC253L0146",
+        inverter_reads,
+        dto=replace(LIVE_DTO, serial_number="SOMEONE-ELSE"),
+    )
+    _sign_in_with_site(None, inverter_serial="9010KESC253L0146")
     r = client.get("/api/v2/inverter/live")
     assert r.status_code == 409 and r.json()["detail"] == "inverter_serial_mismatch"
 
 
-def test_v2_inverter_live_without_an_address_is_not_configured(client, inverter_reads):
-    _sign_in_with_site("192.168.1.50")
-    _sign_in_with_site(None)
+def test_v2_inverter_live_returns_503_when_cloud_fails(client, inverter_reads):
+    app.state.sems_cloud_reader = _FakeCloudReader(
+        "9010KESC253L0146",
+        inverter_reads,
+        error=GoodWeCloudError("SEMS+ gateway timeout"),
+    )
+    _sign_in_with_site(None, inverter_serial="9010KESC253L0146")
     r = client.get("/api/v2/inverter/live")
-    assert r.status_code == 404 and r.json()["detail"] == "inverter_not_configured"
-    assert inverter_reads == []
+    assert r.status_code == 503
+
 
 

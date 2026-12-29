@@ -25,17 +25,25 @@ export function planSummary(plan: DayPlan): PlanSummary {
     .filter((hour) => hour >= plan.peakStartHour && hour < plan.peakEndHour);
   const peakLoad = sum(peakHours.map((hour) => plan.load[hour] as number));
   const peakGrid = sum(peakHours.map((hour) => plan.grid[hour] as number));
+  const peakBattery = plan.discharge
+    ? Math.min(peakLoad, sum(peakHours.map((hour) => plan.discharge![hour] as number)))
+    : Math.max(0, peakLoad - peakGrid);
+  const peakSolar = Math.max(0, peakLoad - peakGrid - peakBattery);
   const reservePct = Math.round((plan.reserveFloorKwh / plan.batteryCapacityKwh) * 100);
   const gridKwh = sum(plan.grid);
   const offPeakGridKwh = gridKwh - peakGrid;
 
-  const batteryCoverPct = peakLoad === 0 ? 0 : Math.round((1 - peakGrid / peakLoad) * 100);
+  const batteryCoverPct =
+    peakLoad === 0 ? 0 : Math.round(Math.min(1, peakBattery / peakLoad) * 100);
+  const peakParts = [`battery ${peakBattery.toFixed(1)}`];
+  if (peakSolar >= 0.05) peakParts.push(`solar ${peakSolar.toFixed(1)}`);
+  peakParts.push(`grid ${peakGrid.toFixed(1)}`);
 
   return {
     bannerTitle: `Tonight, the battery covers ${batteryCoverPct}% of your peak-hour usage`,
     bannerDetail:
       `${pad(plan.peakStartHour)}:00–${pad(plan.peakEndHour)}:00 · ${peakLoad.toFixed(1)} kWh used: ` +
-      `battery ${(peakLoad - peakGrid).toFixed(1)}, grid ${peakGrid.toFixed(1)} · ${reservePct}% kept for outages`,
+      `${peakParts.join(', ')} · ${reservePct}% kept for outages`,
     solarKwh: sum(plan.solar).toFixed(1),
     solarSub: plan.isSample
       ? `Recorded output on ${longDate(plan.sampleDate)}`
@@ -89,12 +97,20 @@ export interface BriefStat {
 }
 
 /** The three daily-brief figures as stat cards: one headline number each, no prose. */
-export function briefStats(advisory: Advisory): BriefStat[] {
+export function briefStats(advisory: Advisory, plan?: DayPlan): BriefStat[] {
   const m = advisory.keyMetrics;
-  const batteryShare =
-    m.householdLoadKwh === 0
-      ? 0
-      : Math.round((m.peakBatteryDischargeKwh / m.householdLoadKwh) * 100);
+  let peakSub = `Battery supplies ${m.peakBatteryDischargeKwh.toFixed(1)} kWh during peak`;
+  if (plan) {
+    const peakLoad = sum(
+      plan.load
+        .map((loadKw, hour) =>
+          hour >= plan.peakStartHour && hour < plan.peakEndHour ? (loadKw as number) : 0,
+        ),
+    );
+    const batteryShare =
+      peakLoad === 0 ? 0 : Math.round(Math.min(1, m.peakBatteryDischargeKwh / peakLoad) * 100);
+    peakSub = `Battery covers ${batteryShare}% of peak usage`;
+  }
 
   return [
     {
@@ -102,7 +118,7 @@ export function briefStats(advisory: Advisory): BriefStat[] {
       icon: 'zap',
       value: m.netSavingsPkr === null ? '—' : Math.round(m.netSavingsPkr).toLocaleString('en-US'),
       unit: m.netSavingsPkr === null ? undefined : 'PKR',
-      sub: `Battery covers ${batteryShare}% of peak usage`,
+      sub: peakSub,
     },
     {
       title: 'Outage backup',

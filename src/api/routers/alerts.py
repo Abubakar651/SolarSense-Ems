@@ -128,7 +128,13 @@ def _candidates(
             samples = cache.samples(site.site_id, since - OUTAGE_EDGE_MARGIN, now)
             events = [e for e in outage_events(samples) if _event_start(e) >= since]
             out += alert_rules.logged_outage_alerts(user_id, events)
-        if "inverter_offline" in enabled and site.inverter_host is not None:
+        cloud_reader = getattr(app_state, "sems_cloud_reader", None)
+        cloud_connected = (
+            cloud_reader is not None
+            and bool(site.inverter_serial.strip())
+            and site.inverter_serial.strip().upper() == cloud_reader.config.serial_number.strip().upper()
+        )
+        if "inverter_offline" in enabled and (cloud_connected or site.inverter_host is not None):
             # The last sample ever, not just in the lookback: a long silence is the same silence.
             latest = cache.samples(site.site_id, datetime.min.replace(tzinfo=timezone.utc), now)[-1:]
             last = latest[0].recorded_at if latest else None

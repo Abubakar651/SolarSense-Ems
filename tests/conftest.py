@@ -18,8 +18,17 @@ os.environ["CORS_ORIGINS"] = ""
 os.environ["TRUSTED_PROXIES"] = ""
 os.environ["EMAIL_DELIVERY"] = "resend"
 os.environ["REQUIRE_EMAIL_VERIFICATION"] = "true"
-# Never poll a real inverter from the test suite.
+# Never poll a real inverter or read SEMS+ cloud credentials from .env during tests.
 os.environ["INVERTER_POLL_SECONDS"] = "0"
+for _sems_var in (
+    "SEMS_ACCOUNT",
+    "SEMS_PASSWORD",
+    "SEMS_PASSWORD_HASH",
+    "SEMS_STATION_ID",
+    "SEMS_INVERTER_SERIAL",
+    "SEMS_MODEL_NAME",
+):
+    os.environ[_sems_var] = ""
 # The default test account owns the recorded station dataset; other accounts never do.
 os.environ["STATION_OWNER_EMAIL"] = "owner@example.com"
 for _optional in ("ACCESS_TOKEN_TTL_HOURS", "REMEMBER_TOKEN_TTL_DAYS", "JWT_ISSUER", "JWT_AUDIENCE"):

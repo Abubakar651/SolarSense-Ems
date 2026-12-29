@@ -94,6 +94,7 @@ def test_worked_example_1_unprotected_350_kwh_exact_paisa(engine_2026: LescoCY20
     assert bill_no_ed.gst_on_fpa_pkr == Decimal("79.82")
     assert bill_no_ed.ed_and_gst_on_fpa_pkr == Decimal("79.82")
     assert bill_no_ed.ptv_fee_pkr == Decimal("0.00")
+    assert str(bill_no_ed.ptv_fee_pkr) == "0.00"
     assert bill_no_ed.section_235_income_tax_pkr == Decimal("0.00")
     assert bill_no_ed.total_payable_pkr == Decimal("18073.74")
     assert bill_no_ed.total_payable_rounded_rupee_pkr == Decimal("18074")

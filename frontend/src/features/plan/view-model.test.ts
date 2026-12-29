@@ -43,6 +43,20 @@ describe('planSummary', () => {
     expect(zeroSummary.bannerDetail).not.toContain('NaN');
     expect(zeroSummary.gridSub).toBe('No grid power needed');
   });
+
+  it('uses plan.discharge for peak battery coverage when solar also serves peak load', () => {
+    const withSolarInPeak = {
+      ...plan,
+      peakStartHour: 17,
+      peakEndHour: 21,
+      load: plan.load.map((_, h) => (h >= 17 && h < 21 ? 1.2 : 0.5)), // 4.8 kWh peak load
+      grid: plan.grid.map((_, h) => (h >= 17 && h < 21 ? 0.1 : 0)), // 0.4 kWh peak grid (0.4+0.3+4.1=4.8)
+      discharge: plan.load.map((_, h) => (h >= 17 && h < 21 ? 1.025 : 0)), // 4.1 kWh discharge (85%)
+    };
+    const s = planSummary(withSolarInPeak);
+    expect(s.bannerTitle).toBe('Tonight, the battery covers 85% of your peak-hour usage');
+    expect(s.bannerDetail).toContain('4.8 kWh used: battery 4.1, solar 0.3, grid 0.4');
+  });
 });
 
 const sampleBrief = await advisoryMock.getAdvisory();
@@ -122,5 +136,25 @@ describe('briefStats', () => {
     const savings = stats.find((s) => s.title === 'Peak-hour savings');
     expect(savings?.value).toBe('12,346');
     expect(savings?.unit).toBe('PKR');
+    expect(savings?.sub).toBe(
+      `Battery supplies ${advisory.keyMetrics.peakBatteryDischargeKwh.toFixed(1)} kWh during peak`,
+    );
+  });
+
+  it('computes peak battery share against peak-window load when plan is provided', () => {
+    const stats = briefStats(
+      {
+        ...advisory,
+        keyMetrics: { ...advisory.keyMetrics, peakBatteryDischargeKwh: 4.1, householdLoadKwh: 17.2 },
+      },
+      {
+        ...plan,
+        peakStartHour: 17,
+        peakEndHour: 21,
+        load: plan.load.map((_, h) => (h >= 17 && h < 21 ? 1.2 : 0.5)), // 4.8 kWh peak load
+      },
+    );
+    const savings = stats.find((s) => s.title === 'Peak-hour savings');
+    expect(savings?.sub).toBe('Battery covers 85% of peak usage');
   });
 });

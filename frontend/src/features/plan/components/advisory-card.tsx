@@ -3,10 +3,11 @@ import { DataTable } from '@/components/ui/data-table';
 import { KpiCard } from '@/components/ui/kpi-card';
 import { longDate } from '@/lib/dates';
 import type { AdvisoryResult } from '@/types/domain/advisory';
+import type { DayPlan } from '@/types/domain/energy';
 import { briefStats, generationModeLabel, metricRows } from '../view-model';
 
 /** The written daily brief. The text comes from the backend (or the sample builder); this only lays it out. */
-export function AdvisoryCard({ result }: { result: AdvisoryResult }) {
+export function AdvisoryCard({ result, plan }: { result: AdvisoryResult; plan?: DayPlan }) {
   if (result.status === 'unavailable') {
     return (
       <div className="card" style={{ marginTop: 'var(--sp-4)' }}>
@@ -20,7 +21,7 @@ export function AdvisoryCard({ result }: { result: AdvisoryResult }) {
   }
 
   const { advisory } = result;
-  const stats = briefStats(advisory);
+  const stats = briefStats(advisory, plan);
   return (
     <div className="card" style={{ marginTop: 'var(--sp-4)' }}>
       <CardHeader

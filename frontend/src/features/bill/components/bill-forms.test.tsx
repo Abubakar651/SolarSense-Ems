@@ -101,6 +101,21 @@ describe('EstimateCard', () => {
     await user.click(screen.getByRole('button', { name: 'Calculate' }));
     expect(await screen.findByText(/couldn’t reach SolarSense/)).toBeInTheDocument();
   });
+
+  it('enforces single-phase sanctioned load limits for Unprotected and Lifeline categories', async () => {
+    const user = userEvent.setup();
+    renderCard(defaults);
+
+    await user.selectOptions(screen.getByLabelText('Tariff category'), 'UNPROTECTED');
+    await user.click(screen.getByRole('button', { name: 'Calculate' }));
+    expect(screen.getAllByText('Enter a number between 0.1 and 4.9.').length).toBeGreaterThan(0);
+
+    await user.selectOptions(screen.getByLabelText('Tariff category'), 'LIFELINE');
+    await user.clear(screen.getByLabelText(/Sanctioned load/));
+    await user.type(screen.getByLabelText(/Sanctioned load/), '2');
+    await user.click(screen.getByRole('button', { name: 'Calculate' }));
+    expect(screen.getAllByText('Enter a number between 0.1 and 1.').length).toBeGreaterThan(0);
+  });
 });
 
 describe('CompareResult', () => {

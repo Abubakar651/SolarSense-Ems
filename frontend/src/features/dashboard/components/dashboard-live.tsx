@@ -11,12 +11,15 @@ import { useSampleClock } from '@/providers/sample-clock-provider';
 import type { DayPlan } from '@/types/domain/energy';
 import type { InverterReading } from '@/types/domain/inverter';
 import { fmt, pad } from '@/lib/format';
+import type { ActionResult } from '@/services/http/action-result';
 import type { AttentionItem } from '../attention';
+import type { VisionFrameVerdict } from '../actions';
 import { useInverterReading } from '../use-inverter-reading';
 import { dashboardSnapshot, dayFacts, forecastNote } from '../view-model';
 import { AttentionList } from './attention-list';
 import { ChartLegend } from './chart-legend';
 import { EnergyFlowCard } from './energy-flow-card';
+import { PanelVisionCard } from './panel-vision-card';
 
 const OFFLINE_VALUE = <span aria-label="Not available">—</span>;
 
@@ -26,6 +29,7 @@ interface DashboardLiveProps {
   /** The inverter at page load; null while the plan replays sample data. */
   initialReading: InverterReading | null;
   readInverter: () => Promise<InverterReading>;
+  inspectFrame?: (dataUrl: string, useTta?: boolean) => Promise<ActionResult<VisionFrameVerdict | null>>;
 }
 
 /** Everything on the dashboard that follows the clock and the inverter. */
@@ -34,6 +38,7 @@ export function DashboardLive({
   attention,
   initialReading,
   readInverter,
+  inspectFrame,
 }: DashboardLiveProps) {
   const now = useSampleClock();
   const reading = useInverterReading(initialReading, readInverter);
@@ -77,7 +82,7 @@ export function DashboardLive({
           sub={
             offline
               ? 'Inverter offline'
-              : `Peak ${facts.peakSolar.kw.toFixed(1)} kW at ${pad(facts.peakSolar.hour)}:00`
+              : `${snap.source === 'live' && !plan.isSample ? 'Forecast peak' : 'Peak'} ${facts.peakSolar.kw.toFixed(1)} kW at ${pad(facts.peakSolar.hour)}:00`
           }
         />
         <KpiCard
@@ -178,6 +183,12 @@ export function DashboardLive({
       <div style={{ marginTop: 'var(--sp-4)' }}>
         <TodayEnergyCard today={today} exportRatePkr={plan.tariff.exportPkr} />
       </div>
+
+      {inspectFrame && (
+        <div style={{ marginTop: 'var(--sp-4)' }}>
+          <PanelVisionCard inspectFrame={inspectFrame} />
+        </div>
+      )}
     </>
   );
 }

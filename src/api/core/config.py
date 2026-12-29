@@ -16,6 +16,8 @@ from typing import Literal, Mapping
 
 from dotenv import load_dotenv
 
+from src.data_engineering.goodwe_cloud_reader import SEMSCloudConfig, encode_sems_password
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 MIN_JWT_SECRET_BYTES = 32
@@ -47,6 +49,30 @@ class AppSettings:
     inverter_poll_seconds: int
     # The account (verified email, lower case) that owns the recorded station dataset LHR-RES-01. None: nobody.
     station_owner_email: str | None
+    # GoodWe SEMS+ cloud credentials (always-cloud telemetry polling).
+    sems_account: str | None = None
+    sems_password: str | None = None
+    sems_password_hash: str | None = None
+    sems_station_id: str | None = None
+    sems_inverter_serial: str | None = None
+    sems_model_name: str = "GW10K-ES-C10"
+
+    def sems_cloud_config(self) -> SEMSCloudConfig | None:
+        """Builds a SEMSCloudConfig when SEMS+ cloud credentials are present."""
+        if not self.sems_account or not self.sems_station_id:
+            return None
+        pwd_encoded = self.sems_password_hash or (
+            encode_sems_password(self.sems_password) if self.sems_password else ""
+        )
+        if not pwd_encoded:
+            return None
+        return SEMSCloudConfig(
+            account=self.sems_account,
+            password_encoded=pwd_encoded,
+            station_id=self.sems_station_id,
+            serial_number=self.sems_inverter_serial or "9010KESC253L0146",
+            model_name=self.sems_model_name or "GW10K-ES-C10",
+        )
 
 
 def _require(env: Mapping[str, str], key: str) -> str:
@@ -130,4 +156,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> AppSettings:
         trusted_proxies=frozenset(p.strip() for p in env.get("TRUSTED_PROXIES", "").split(",") if p.strip()),
         inverter_poll_seconds=_non_negative_int(env, "INVERTER_POLL_SECONDS", 300),
         station_owner_email=env.get("STATION_OWNER_EMAIL", "").strip().lower() or None,
+        sems_account=env.get("SEMS_ACCOUNT", "").strip() or None,
+        sems_password=env.get("SEMS_PASSWORD", "").strip() or None,
+        sems_password_hash=env.get("SEMS_PASSWORD_HASH", "").strip() or None,
+        sems_station_id=env.get("SEMS_STATION_ID", "").strip() or None,
+        sems_inverter_serial=env.get("SEMS_INVERTER_SERIAL", "").strip() or None,
+        sems_model_name=env.get("SEMS_MODEL_NAME", "").strip() or "GW10K-ES-C10",
     )

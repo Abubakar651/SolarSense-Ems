@@ -1,0 +1,213 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CardHeader } from '@/components/ui/card-header';
+import { Icon } from '@/components/ui/icon';
+import type { ActionResult } from '@/services/http/action-result';
+import type { VisionFrameVerdict } from '../actions';
+import {
+  CONDITION_LABELS,
+  PanelVisionDiagnostics,
+  conditionTone,
+  type ScanState,
+} from './panel-vision-diagnostics';
+
+const DEFAULT_VIDEO_SRC = '/media/station-panels-cctv.mp4';
+const AUTO_SCAN_INTERVAL_MS = 3000;
+const CAPTURE_WIDTH_PX = 320;
+
+interface PanelVisionCardProps {
+  inspectFrame: (dataUrl: string, useTta?: boolean) => Promise<ActionResult<VisionFrameVerdict | null>>;
+  videoSrc?: string;
+}
+
+function formatVideoTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '00:00';
+  const whole = Math.floor(seconds);
+  const mins = Math.floor(whole / 60);
+  const secs = whole % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+/** Captures the active video frame to a JPEG data URL, or null when the frame isn't decoded yet. */
+function captureVideoFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement): string | null {
+  if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return null;
+  const width = CAPTURE_WIDTH_PX;
+  const height = Math.max(180, Math.round((width * video.videoHeight) / video.videoWidth));
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(video, 0, 0, width, height);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+  return dataUrl.startsWith('data:image/') ? dataUrl : null;
+}
+
+/**
+ * Live rooftop CCTV video player coupled with frame-by-frame PyTorch EfficientNet-B2 inspection
+ * (`POST /api/vision/inspect`), displaying real defect probabilities and cleaning economics on /dashboard.
+ */
+export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: PanelVisionCardProps) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const inFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  const [autoScan, setAutoScan] = useState(true);
+  const [useTta, setUseTta] = useState(true);
+  const [isInspecting, setIsInspecting] = useState(false);
+  const [frameTime, setFrameTime] = useState('00:00');
+  const [scan, setScan] = useState<ScanState>({ status: 'scanning', verdict: null });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const runInspection = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video || inFlightRef.current) return;
+    if (!canvasRef.current) canvasRef.current = document.createElement('canvas');
+    const dataUrl = captureVideoFrame(video, canvasRef.current);
+    if (!dataUrl) return;
+
+    inFlightRef.current = true;
+    setIsInspecting(true);
+    const capturedAt = formatVideoTime(video.currentTime);
+    setScan((prev) => ({
+      status: 'scanning',
+      verdict: 'verdict' in prev ? prev.verdict : null,
+    }));
+
+    try {
+      const result = await inspectFrame(dataUrl, useTta);
+      if (!mountedRef.current) return;
+      if (!result.ok) {
+        setScan((prev) => ({
+          status: 'error',
+          message: result.error,
+          verdict: 'verdict' in prev ? prev.verdict : null,
+        }));
+        return;
+      }
+      setFrameTime(capturedAt);
+      setScan(result.data === null ? { status: 'demo' } : { status: 'ready', verdict: result.data });
+    } catch {
+      if (!mountedRef.current) return;
+      setScan((prev) => ({
+        status: 'error',
+        message: 'Could not run EfficientNet-B2 vision inspection on this video frame.',
+        verdict: 'verdict' in prev ? prev.verdict : null,
+      }));
+    } finally {
+      inFlightRef.current = false;
+      if (mountedRef.current) setIsInspecting(false);
+    }
+  }, [inspectFrame, useTta]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video && video.readyState >= 2) {
+      void runInspection();
+    }
+  }, [runInspection]);
+
+  useEffect(() => {
+    if (!autoScan) return;
+    const timer = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.paused || video.ended) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void runInspection();
+    }, AUTO_SCAN_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [autoScan, runInspection]);
+
+  const verdict = 'verdict' in scan ? scan.verdict : null;
+
+  return (
+    <div className="card" data-testid="panel-vision-card">
+      <CardHeader
+        title="Rooftop CCTV vision"
+        subtitle="EfficientNet-B2 live optical defect inspection on Station LHR-RES-01"
+        action={
+          <div className="row">
+            <span className={`badge ${autoScan ? 'b-ok' : 'b-neutral'}`}>
+              {autoScan && <span className="dot live" />}
+              {autoScan ? 'Live ML active' : 'Manual scan'}
+            </span>
+            <Link className="btn btn-ghost btn-sm" href="/panels">
+              Panel health
+            </Link>
+          </div>
+        }
+      />
+
+      <div className="cctv-grid">
+        <div>
+          <div className="cctv-stage">
+            <video
+              ref={videoRef}
+              className="cctv-video"
+              src={videoSrc}
+              autoPlay
+              loop
+              muted
+              playsInline
+              controls
+              aria-label="Rooftop solar panel CCTV feed"
+              onLoadedData={() => {
+                if (!verdict && !inFlightRef.current) void runInspection();
+              }}
+            />
+            <div className="cctv-hud">
+              <span className="cctv-cam">{`CCTV-01 · 904-A JT · ${frameTime}`}</span>
+              {verdict ? (
+                <span className={`badge b-${conditionTone(verdict.condition)}`}>
+                  {`${CONDITION_LABELS[verdict.condition] ?? verdict.condition} · ${(verdict.confidence * 100).toFixed(1)}% · ${verdict.inferenceTimeMs.toFixed(0)} ms`}
+                </span>
+              ) : scan.status === 'demo' ? (
+                <span className="badge b-neutral">Sample demo</span>
+              ) : (
+                <span className="badge b-info">Analyzing frame…</span>
+              )}
+            </div>
+          </div>
+
+          <div className="cctv-controls">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => void runInspection()}
+              disabled={isInspecting}
+            >
+              <Icon name="camera" />
+              Inspect frame now
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-pressed={autoScan}
+              onClick={() => setAutoScan((v) => !v)}
+            >
+              {autoScan ? 'Auto-scan: On' : 'Auto-scan: Off'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-pressed={useTta}
+              onClick={() => setUseTta((v) => !v)}
+            >
+              {useTta ? '4-pass TTA: On' : 'Fast pass'}
+            </button>
+          </div>
+        </div>
+
+        <PanelVisionDiagnostics scan={scan} frameTime={frameTime} useTta={useTta} />
+      </div>
+    </div>
+  );
+}

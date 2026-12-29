@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { PageHeader } from '@/components/ui/page-header';
 import { ClockBadge } from '@/features/dashboard/components/clock-badge';
 import { attentionItems } from '@/features/dashboard/attention';
-import { readInverterAction } from '@/features/dashboard/actions';
+import { readInverterAction, inspectVideoFrameAction } from '@/features/dashboard/actions';
 import { DashboardLive } from '@/features/dashboard/components/dashboard-live';
 import { zeroDayPlan } from '@/features/dashboard/view-model';
 import { CollectingBadge } from '@/features/history/components/collecting-badge';
@@ -44,6 +44,7 @@ export default async function DashboardPage() {
         attention={attentionItems(plan, soiling, outageData)}
         initialReading={initialReading}
         readInverter={readInverterAction}
+        inspectFrame={inspectVideoFrameAction}
       />
     </section>
   );

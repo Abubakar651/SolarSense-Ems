@@ -78,7 +78,7 @@ export function SettingsView({
     {
       key: 'security',
       label: 'Security',
-      content: <SecurityPanel changePassword={changePasswordAction} />,
+      content: <SecurityPanel changePassword={changePasswordAction} email={data.profile.email} />,
     },
   ];
 

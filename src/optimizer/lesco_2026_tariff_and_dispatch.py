@@ -390,7 +390,7 @@ def load_lesco_2026_config(config_path: Path = DEFAULT_CONFIG_2026_PATH) -> Lesc
         fca_rate_pkr_per_kwh=_d(fpa_raw["october_2026_bill_rate_pkr_per_kwh"]),
         gst_rate=_d(gst_raw["rate"]),
         electricity_duty_rate=Decimal("0.015"),
-        ptv_fee_pkr=_d(ptv_raw["rate_pkr_per_month"]),
+        ptv_fee_pkr=_round_pkr(_d(ptv_raw["rate_pkr_per_month"])),
         income_tax_non_filer_threshold_pkr=Decimal("25000.00"),
         income_tax_non_filer_rate=_d(it_raw["non_filer_25000_pkr_and_above_bill"]),
         naepp_export_rate_pkr_per_kwh=_d(new_pros_raw["export_buyback_rate_pkr_per_kwh"]),
@@ -682,7 +682,7 @@ class LescoCY2026TariffEngine:
         ed_and_gst_on_fpa_pkr = ed_on_fpa_pkr + gst_on_fpa_pkr
 
         # Subtotal Before Section 235 Income Tax (PTV Fee = Rs 0.00 in CY 2026)
-        ptv_fee_pkr = self.config.ptv_fee_pkr
+        ptv_fee_pkr = _round_pkr(self.config.ptv_fee_pkr)
         subtotal_before_it_pkr = (
             current_pre_gst_subtotal_pkr + gst_cur_pkr + fpa_base_pkr + ed_and_gst_on_fpa_pkr + ptv_fee_pkr
         )

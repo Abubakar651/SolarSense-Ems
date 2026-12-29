@@ -121,7 +121,7 @@ export default async function PlanPage() {
           sub={summary.gridSub}
         />
       </div>
-      <AdvisoryCard result={advisory} />
+      <AdvisoryCard result={advisory} plan={ready ? plan : undefined} />
     </section>
   );
 }

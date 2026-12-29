@@ -44,9 +44,10 @@ def energy_for_site(site: UserSite, samples: Sequence[TelemetrySample], today: d
     cutoff = recorded.metered_through or ""
     new_days = [d for d in logged if d.date > cutoff]
     last_month = recorded.monthly[-1].month if recorded.monthly else ""
-    new_months = [m for m in monthly_energy(new_days) if m.month > last_month]
+    all_daily = [*recorded.daily, *new_days]
+    new_months = monthly_energy([d for d in all_daily if d.date[:7] > last_month])
     return EnergyHistoryOut(
-        daily=[*recorded.daily, *new_days],
+        daily=all_daily,
         monthly=[*recorded.monthly, *new_months][-insights.METER_MONTHS :],
         monthly_history=[*recorded.monthly_history, *new_months][-insights.METER_HISTORY_MONTHS :],
         metered_through=max(filter(None, (recorded.metered_through, logged_through))),

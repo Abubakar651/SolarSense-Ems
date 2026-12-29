@@ -1,9 +1,10 @@
 """
 Database engine and per-request sessions.
 
-Postgres (Supabase): psycopg 3 with a small pool, a connect timeout and a 5 s statement timeout so a
-stuck query can't pin a worker. `prepare_threshold=None` disables server-side prepared statements,
-which Supabase's transaction pooler (pgbouncer) does not support.
+Postgres (Supabase / TimescaleDB): psycopg 3 with a small pool and a connect timeout. Statement
+timeouts are configured at the database role level (`ALTER ROLE ... SET statement_timeout = '5000ms'`)
+rather than via startup `options`, which PgBouncer transaction pooling (`:6543`) rejects.
+`prepare_threshold=None` disables server-side prepared statements for transaction pooler compatibility.
 
 Every round trip to Supabase costs ~70 ms, so connections are not pinged before each use (TCP keepalives
 and a 5-minute recycle catch dead ones instead), and GET routes use an autocommit session that skips
@@ -62,7 +63,6 @@ def create_db_engine(database_url: str) -> Engine:
             "keepalives_interval": 10,
             "keepalives_count": 3,
             "prepare_threshold": None,
-            "options": "-c statement_timeout=5000",
         },
     )
 

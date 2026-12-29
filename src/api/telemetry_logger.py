@@ -10,9 +10,11 @@ once when it starts and once when it clears (per site), and polling carries on.
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import logging
 import threading
+from typing import ContextManager
 import uuid
 
 from sqlalchemy import func, select
@@ -27,9 +29,16 @@ from src.forecast.live_forecast import TelemetrySample
 
 log = logging.getLogger(__name__)
 
-# Sites are polled concurrently, but their writes go one at a time: SQLite (tests, local runs) shares a
-# single connection, and concurrent use of it fails ("bad parameter or other API misuse").
+# Sites are polled concurrently, but their writes go one at a time on SQLite (tests, local runs), which
+# can share a single connection where concurrent use fails ("bad parameter or other API misuse").
+# PostgreSQL uses its own connection pool and skips this process-wide lock.
 _store_lock = threading.Lock()
+
+
+def _session_lock(session_factory: sessionmaker[Session]) -> ContextManager[object]:
+    bind = session_factory.kw.get("bind")
+    dialect_name = bind.dialect.name if bind is not None else ""
+    return _store_lock if dialect_name == "sqlite" else nullcontext()
 
 
 def sample_from_telemetry(site_id: uuid.UUID, telemetry: GoodWeLiveTelemetryDTO) -> InverterSample:
@@ -50,7 +59,7 @@ def sample_from_telemetry(site_id: uuid.UUID, telemetry: GoodWeLiveTelemetryDTO)
 def store_sample(session_factory: sessionmaker[Session], sample: InverterSample) -> None:
     """Stores one sample; a reading with the same site and timestamp as a stored one is skipped."""
     values = {c.key: getattr(sample, c.key) for c in InverterSample.__table__.columns}
-    with _store_lock, session_factory() as session:
+    with _session_lock(session_factory), session_factory() as session:
         insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
         session.execute(insert(InverterSample).values(values).on_conflict_do_nothing())
         session.commit()
@@ -106,7 +115,7 @@ def connected_sites(
     if not cloud_serial or not cloud_serial.strip():
         return []
 
-    with _store_lock, session_factory() as session:
+    with _session_lock(session_factory), session_factory() as session:
         rows = session.execute(
             select(Site.id, Site.inverter_serial).where(
                 Site.inverter_make == "GoodWe",
@@ -130,7 +139,7 @@ def meter_day_baseline(
     day_utc = local_day_start.astimezone(timezone.utc)
     prior_start = day_utc - timedelta(hours=24)
     grace_end = day_utc + timedelta(minutes=15)
-    with _store_lock, session_factory() as session:
+    with _session_lock(session_factory), session_factory() as session:
         prior = session.execute(
             select(InverterSample.meter_total_export_kwh, InverterSample.meter_total_import_kwh)
             .where(
@@ -189,7 +198,7 @@ def load_samples(
     session_factory: sessionmaker[Session], site_id: uuid.UUID, start: datetime, end: datetime
 ) -> list[TelemetrySample]:
     """One site's samples with start <= recorded_at <= end, oldest first."""
-    with _store_lock, session_factory() as session:
+    with _session_lock(session_factory), session_factory() as session:
         rows = session.scalars(
             select(InverterSample)
             .where(

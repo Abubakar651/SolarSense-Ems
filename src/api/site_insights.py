@@ -9,16 +9,24 @@ site's data. Pure: samples and dates come from the caller.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime
 
 import polars as pl
 
 from src.api import insights
 from src.api.insights import EnergyHistoryOut, EnergyRatesOut, MonthCostOut, OutageHistoryOut
 from src.api.site_tariff import MonthFlows, energy_rates, month_cost, peak_shares
-from src.api.telemetry_history import daily_energy, hourly_energy, monthly_energy, outage_events
+from src.api.telemetry_history import (
+    alarm_outage_events,
+    daily_energy,
+    hourly_energy,
+    merge_outage_events,
+    monthly_energy,
+    outage_events,
+)
 from src.api.user_site import UserSite
 from src.data_engineering.feature_store import PKT_TZ
+from src.data_engineering.goodwe_cloud_reader import SEMSAlarmEventDTO
 from src.forecast.live_forecast import TelemetrySample
 from src.optimizer.lesco_2026_tariff_and_dispatch import LescoCY2026TariffEngine
 
@@ -114,15 +122,28 @@ def with_tariff(
     )
 
 
-def outages_for_site(site: UserSite, samples: Sequence[TelemetrySample]) -> OutageHistoryOut:
-    logged = outage_events(samples)
-    days = _local_days(samples)
+def outages_for_site(
+    site: UserSite,
+    samples: Sequence[TelemetrySample],
+    *,
+    alarms: Sequence[SEMSAlarmEventDTO] = (),
+    now: datetime | None = None,
+) -> OutageHistoryOut:
+    sample_events = outage_events(samples)
+    alarm_events = alarm_outage_events(alarms, samples, now=now) if alarms else []
+    merged = merge_outage_events(alarm_events, sample_events)
+    days = sorted(
+        {
+            *(s.recorded_at.astimezone(PKT_TZ).date().isoformat() for s in samples),
+            *(a.started_at.astimezone(PKT_TZ).date().isoformat() for a in alarms),
+        }
+    )
     logged_through = days[-1] if days else None
     if not site.is_station:
         return OutageHistoryOut(
             period_start=days[0] if days else None,
             period_end=logged_through,
-            events=logged,
+            events=merged,
             logged_through=logged_through,
             logged_days=len(days),
         )
@@ -132,7 +153,7 @@ def outages_for_site(site: UserSite, samples: Sequence[TelemetrySample]) -> Outa
     return OutageHistoryOut(
         period_start=recorded.period_start,
         period_end=max(filter(None, (recorded.period_end, logged_through))),
-        events=[*recorded.events, *(e for e in logged if e.date > cutoff)],
+        events=[*recorded.events, *(e for e in merged if e.date > cutoff)],
         recorded_through=recorded.period_end,
         logged_through=logged_through,
         logged_days=len(days),

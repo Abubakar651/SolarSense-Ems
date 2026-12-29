@@ -26,12 +26,14 @@ from src.api.insights import OutageEventOut
 from src.api.site_samples import SiteSampleCache
 from src.api.site_soiling import WASH_HORIZON_DAYS, SiteSoilingService, SoilingCollectingError
 from src.api.telemetry_history import outage_events
+from src.api.telemetry_logger import load_alarms
 from src.api.user_site import UserSite, load_user_site
 from src.api.account_schemas import NOTIFICATION_DEFAULTS, AlertOut
 from src.api.db.models import Alert, NotificationPref
 from src.api.db.session import get_db
 from src.api.deps import CurrentUser, get_current_user, get_now
 from src.data_engineering.feature_store import PKT_TZ
+from src.data_engineering.goodwe_cloud_reader import SEMSAlarmEventDTO
 from src.forecast.live_forecast import WeatherUnavailable
 
 logger = logging.getLogger(__name__)
@@ -62,12 +64,43 @@ def _event_start(event: OutageEventOut) -> datetime:
     return datetime.combine(date.fromisoformat(event.date), time.fromisoformat(event.start), PKT_TZ)
 
 
-def _station_candidates(app_state: Any, user_id: uuid.UUID, enabled: set[str]) -> list[alert_rules.AlertCandidate]:
+def _overlaps_alarm(
+    start: datetime,
+    end: datetime,
+    alarm_windows: list[tuple[datetime, datetime]],
+    tolerance: timedelta = timedelta(minutes=15),
+) -> bool:
+    s_utc = start.astimezone(timezone.utc)
+    e_utc = end.astimezone(timezone.utc)
+    return any(s_utc <= a_end + tolerance and a_start <= e_utc + tolerance for a_start, a_end in alarm_windows)
+
+
+def _grid_loss_windows(alarms: list[SEMSAlarmEventDTO], now: datetime) -> list[tuple[datetime, datetime]]:
+    now_utc = now.astimezone(timezone.utc)
+    return [
+        (
+            a.started_at.astimezone(timezone.utc),
+            a.ended_at.astimezone(timezone.utc) if a.ended_at is not None else max(a.started_at.astimezone(timezone.utc), now_utc),
+        )
+        for a in alarms
+        if a.is_grid_loss
+    ]
+
+
+def _station_candidates(
+    app_state: Any,
+    user_id: uuid.UUID,
+    enabled: set[str],
+    alarm_windows: list[tuple[datetime, datetime]] | None = None,
+) -> list[alert_rules.AlertCandidate]:
     """Alerts from the recorded station dataset, for the site that owns it. A missing file skips that type."""
     out: list[alert_rules.AlertCandidate] = []
+    windows = alarm_windows or []
     if "grid_outage" in enabled:
         try:
-            out += alert_rules.grid_outage_alerts(user_id, insights.inverter_alarms())
+            for c in alert_rules.grid_outage_alerts(user_id, insights.inverter_alarms()):
+                if not windows or not _overlaps_alarm(c.created_at, c.created_at, windows):
+                    out.append(c)
         except insights.DatasetUnavailable:
             logger.warning("Inverter alarm log missing; no recorded grid outage alerts")
     return out
@@ -114,19 +147,38 @@ def _candidates(
     if site is None:
         return []
     out: list[alert_rules.AlertCandidate] = []
+    since = now - ALERT_LOOKBACK
+    recent_alarms: list[SEMSAlarmEventDTO] = []
+    alarm_windows: list[tuple[datetime, datetime]] = []
+    if "grid_outage" in enabled:
+        read_factory = getattr(app_state, "read_session_factory", None)
+        if read_factory is not None:
+            recent_alarms = load_alarms(read_factory, site.site_id, since - OUTAGE_EDGE_MARGIN, now)
+            alarm_windows = _grid_loss_windows(recent_alarms, now)
     if site.is_station:
-        out += _station_candidates(app_state, user_id, enabled)
+        out += _station_candidates(app_state, user_id, enabled, alarm_windows)
     if "panels_dirty" in enabled:
         out += _panels_dirty_candidates(app_state, user_id, site, now)
 
     if enabled & {"grid_outage", "inverter_offline"}:
         cache: SiteSampleCache = app_state.site_samples
-        since = now - ALERT_LOOKBACK
         if "grid_outage" in enabled:
+            out += [
+                c
+                for c in alert_rules.sems_alarm_outage_alerts(user_id, recent_alarms, now=now)
+                if c.created_at >= since
+            ]
             # Read from before the lookback edge so an outage the edge cuts through keeps its real start;
             # it is then left out, instead of reappearing with a later start on every read.
             samples = cache.samples(site.site_id, since - OUTAGE_EDGE_MARGIN, now)
-            events = [e for e in outage_events(samples) if _event_start(e) >= since]
+            events = []
+            for e in outage_events(samples):
+                e_start = _event_start(e)
+                if e_start < since:
+                    continue
+                if alarm_windows and _overlaps_alarm(e_start, e_start + timedelta(minutes=e.minutes), alarm_windows):
+                    continue
+                events.append(e)
             out += alert_rules.logged_outage_alerts(user_id, events)
         cloud_reader = getattr(app_state, "sems_cloud_reader", None)
         cloud_connected = (

@@ -8,13 +8,14 @@ recorded dataset's convention: an hour's mean power in kW is that hour's energy 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 import numpy as np
 import polars as pl
 
 from src.api.insights import MIN_OUTAGE_MINUTES, DailyEnergyOut, MonthlyMeterOut, OutageEventOut
 from src.data_engineering.feature_store import PKT_TZ
+from src.data_engineering.goodwe_cloud_reader import SEMSAlarmEventDTO
 from src.data_engineering.month_to_date import MonthToDateFlowsDTO, compute_month_to_date_flows
 from src.forecast.live_forecast import MIN_SAMPLES_PER_HOUR, TelemetrySample
 from src.optimizer.lesco_2026_tariff_and_dispatch import LescoCY2026TariffEngine
@@ -186,3 +187,81 @@ def outage_events(samples: Sequence[TelemetrySample]) -> list[OutageEventOut]:
             )
         i = j + 1
     return events
+
+
+def _outage_window_utc(event: OutageEventOut) -> tuple[datetime, datetime]:
+    start_local = datetime.combine(date.fromisoformat(event.date), time.fromisoformat(event.start), PKT_TZ)
+    start_utc = start_local.astimezone(timezone.utc)
+    end_utc = start_utc + timedelta(minutes=max(0.0, event.minutes))
+    return start_utc, end_utc
+
+
+def alarm_outage_events(
+    alarms: Sequence[SEMSAlarmEventDTO],
+    samples: Sequence[TelemetrySample],
+    *,
+    now: datetime | None = None,
+) -> list[OutageEventOut]:
+    """
+    Converts SEMS+ `is_grid_loss` alarms lasting >= `MIN_OUTAGE_MINUTES` into `OutageEventOut`.
+
+    When telemetry samples overlap `[started_at, ended_at]`, enriches `energy_kwh` and
+    `soc_end_pct` from those samples; otherwise keeps exact alarm timestamps with `0.0` / `None`.
+    """
+    ref_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    ordered_samples = sorted(samples, key=lambda s: s.recorded_at)
+    out: list[OutageEventOut] = []
+
+    for alarm in sorted(alarms, key=lambda a: a.started_at):
+        if not alarm.is_grid_loss:
+            continue
+        start_utc = alarm.started_at.astimezone(timezone.utc)
+        end_utc = alarm.ended_at.astimezone(timezone.utc) if alarm.ended_at is not None else max(start_utc, ref_now)
+        minutes = max(alarm.duration_minutes, (end_utc - start_utc).total_seconds() / 60.0)
+        if minutes < MIN_OUTAGE_MINUTES:
+            continue
+
+        run = [s for s in ordered_samples if start_utc <= s.recorded_at.astimezone(timezone.utc) <= end_utc]
+        if run:
+            mean_load_kw = float(np.mean([s.load_power_w for s in run])) / 1000.0
+            energy_kwh = round(mean_load_kw * minutes / 60.0, 3)
+            soc_end_pct: float | None = round(run[-1].battery_soc_pct, 1)
+        else:
+            energy_kwh = 0.0
+            soc_end_pct = None
+
+        start_local = start_utc.astimezone(PKT_TZ)
+        end_local = end_utc.astimezone(PKT_TZ)
+        out.append(
+            OutageEventOut(
+                date=start_local.date().isoformat(),
+                start=start_local.strftime("%H:%M"),
+                end=end_local.strftime("%H:%M"),
+                minutes=round(minutes, 1),
+                energy_kwh=energy_kwh,
+                soc_end_pct=soc_end_pct,
+            )
+        )
+    return out
+
+
+def merge_outage_events(
+    alarm_events: Sequence[OutageEventOut],
+    sample_events: Sequence[OutageEventOut],
+    *,
+    overlap_tolerance_minutes: float = 15.0,
+) -> list[OutageEventOut]:
+    """
+    Combines alarm-backed and sample-derived outage events, preferring alarm events when
+    windows overlap within `overlap_tolerance_minutes`. Sorted oldest first.
+    """
+    tol = timedelta(minutes=overlap_tolerance_minutes)
+    alarm_windows = [_outage_window_utc(e) for e in alarm_events]
+    merged = list(alarm_events)
+    for sample_event in sample_events:
+        s_start, s_end = _outage_window_utc(sample_event)
+        overlaps = any(s_start <= a_end + tol and a_start <= s_end + tol for a_start, a_end in alarm_windows)
+        if not overlaps:
+            merged.append(sample_event)
+    merged.sort(key=lambda e: (e.date, e.start))
+    return merged

@@ -24,8 +24,10 @@ from src.api.rain_forecast import RainForecastOut, RainForecastService, RainUnav
 from src.api.site_insights import energy_for_site, outages_for_site, with_tariff
 from src.api.site_samples import SiteSampleCache
 from src.api.site_soiling import SiteSoilingService, SoilingCollectingError
+from src.api.telemetry_logger import load_alarms
 from src.api.user_site import MySite
 from src.data_engineering.feature_store import PKT_TZ
+from src.data_engineering.goodwe_cloud_reader import SEMSAlarmEventDTO
 from src.forecast.live_forecast import TelemetrySample, WeatherUnavailable
 from src.soiling.live_model import MIN_FIT_DAYS
 
@@ -52,10 +54,21 @@ def _site_samples(request: Request, site: MySite) -> list[TelemetrySample]:
     return cache.samples(site.site_id, now - HISTORY_WINDOW, now)
 
 
+def _site_alarms(request: Request, site: MySite, now: datetime) -> list[SEMSAlarmEventDTO]:
+    return load_alarms(request.app.state.read_session_factory, site.site_id, now - HISTORY_WINDOW, now)
+
+
 @router.get("/outages", response_model=OutageHistoryOut)
-async def get_outage_history(request: Request, site: MySite) -> OutageHistoryOut:
+async def get_outage_history(request: Request, site: MySite, now: Now) -> OutageHistoryOut:
     """Grid outages of 15 minutes or more at the user's site, oldest first."""
-    return await _load(lambda: outages_for_site(site, _site_samples(request, site)))
+    return await _load(
+        lambda: outages_for_site(
+            site,
+            _site_samples(request, site),
+            alarms=_site_alarms(request, site, now),
+            now=now,
+        )
+    )
 
 
 @router.get("/day-curve", response_model=DayCurveOut)

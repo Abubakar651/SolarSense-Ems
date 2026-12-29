@@ -10,6 +10,7 @@ once when it starts and once when it clears (per site), and polling carries on.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import logging
@@ -22,8 +23,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from src.api.db.models import InverterSample, Site
-from src.data_engineering.goodwe_cloud_reader import GoodWeCloudReader
+from src.api.db.models import InverterAlarm, InverterSample, Site
+from src.data_engineering.goodwe_cloud_reader import GoodWeCloudReader, SEMSAlarmEventDTO
 from src.data_engineering.goodwe_live_reader import GoodWeLiveTelemetryDTO
 from src.forecast.live_forecast import TelemetrySample
 
@@ -63,6 +64,93 @@ def store_sample(session_factory: sessionmaker[Session], sample: InverterSample)
         insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
         session.execute(insert(InverterSample).values(values).on_conflict_do_nothing())
         session.commit()
+
+
+def store_alarms(
+    session_factory: sessionmaker[Session],
+    site_id: uuid.UUID,
+    alarms: Sequence[SEMSAlarmEventDTO],
+    *,
+    batch_size: int = 200,
+) -> int:
+    """
+    Batch-upserts SEMS+ alarm rows for one site keyed by `(site_id, warning_id)`.
+
+    Updating on conflict lets an `Active` alarm transition cleanly to `Recovered` with its
+    final `ended_at` and `duration_minutes` without creating duplicates.
+    """
+    if not alarms:
+        return 0
+    rows = [
+        {
+            "site_id": site_id,
+            "warning_id": a.warning_id,
+            "warning_code": a.warning_code,
+            "alarm_name": a.alarm_name,
+            "severity": a.severity,
+            "status": a.status,
+            "started_at": a.started_at,
+            "ended_at": a.ended_at,
+            "duration_minutes": a.duration_minutes,
+            "is_grid_loss": a.is_grid_loss,
+        }
+        for a in alarms
+    ]
+    with _session_lock(session_factory), session_factory() as session:
+        insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+        for idx in range(0, len(rows), batch_size):
+            batch = rows[idx : idx + batch_size]
+            stmt = insert(InverterAlarm).values(batch)
+            session.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["site_id", "warning_id"],
+                    set_={
+                        "warning_code": stmt.excluded.warning_code,
+                        "alarm_name": stmt.excluded.alarm_name,
+                        "severity": stmt.excluded.severity,
+                        "status": stmt.excluded.status,
+                        "started_at": stmt.excluded.started_at,
+                        "ended_at": stmt.excluded.ended_at,
+                        "duration_minutes": stmt.excluded.duration_minutes,
+                        "is_grid_loss": stmt.excluded.is_grid_loss,
+                    },
+                )
+            )
+        session.commit()
+    return len(rows)
+
+
+def load_alarms(
+    session_factory: sessionmaker[Session],
+    site_id: uuid.UUID,
+    start: datetime,
+    end: datetime,
+) -> list[SEMSAlarmEventDTO]:
+    """One site's persisted SEMS+ alarms with `start <= started_at <= end`, oldest first."""
+    with _session_lock(session_factory), session_factory() as session:
+        rows = session.scalars(
+            select(InverterAlarm)
+            .where(
+                InverterAlarm.site_id == site_id,
+                InverterAlarm.started_at >= start,
+                InverterAlarm.started_at <= end,
+            )
+            .order_by(InverterAlarm.started_at)
+        ).all()
+    return [
+        SEMSAlarmEventDTO(
+            warning_id=r.warning_id,
+            warning_code=r.warning_code,
+            alarm_name=r.alarm_name,
+            severity=r.severity,
+            status=r.status,
+            started_at=r.started_at,
+            ended_at=r.ended_at,
+            duration_minutes=r.duration_minutes,
+            is_grid_loss=r.is_grid_loss,
+        )
+        for r in rows
+    ]
 
 
 def serial_matches(telemetry: GoodWeLiveTelemetryDTO, site_serial: str) -> bool:
@@ -238,16 +326,37 @@ async def poll_site(
     await asyncio.to_thread(store_sample, session_factory, sample)
 
 
+async def sync_site_alarms(
+    session_factory: sessionmaker[Session],
+    site_id: uuid.UUID,
+    serial: str,
+    *,
+    cloud_reader: GoodWeCloudReader,
+    since: datetime | None = None,
+    max_pages: int = 1,
+    page_size: int = 50,
+) -> int:
+    """Fetches SEMS+ alarm history for a matched site and upserts rows into `inverter_alarms`."""
+    if not _cloud_matches_site(cloud_reader, serial):
+        raise InverterNotConfiguredError("inverter_not_configured")
+    alarms = await cloud_reader.fetch_alarm_history(since=since, max_pages=max_pages, page_size=page_size)
+    if not alarms:
+        return 0
+    return await asyncio.to_thread(store_alarms, session_factory, site_id, alarms)
+
+
 async def run_inverter_logger(
     session_factory: sessionmaker[Session],
     interval_seconds: float,
     *,
     cloud_reader: GoodWeCloudReader | None,
 ) -> None:
-    """Polls every cloud-matched GoodWe site until cancelled (the API lifespan cancels it on shutdown)."""
+    """Polls every cloud-matched GoodWe site (telemetry + alarms) until cancelled on shutdown."""
     if cloud_reader is None:
         return
     failing: set[uuid.UUID] = set()
+    alarm_failing: set[uuid.UUID] = set()
+    alarm_synced_sites: set[uuid.UUID] = set()
     cloud_serial = cloud_reader.config.serial_number
     while True:
         try:
@@ -272,4 +381,34 @@ async def run_inverter_logger(
             elif site_id in failing:
                 log.info("Telemetry logging recovered for site %s", site_id)
                 failing.discard(site_id)
+
+        # Sync SEMS+ alarms independently so an alarm API hiccup never interrupts 5-min power logging.
+        alarm_tasks = []
+        for site_id, serial in sites:
+            initial = site_id not in alarm_synced_sites
+            since = datetime.now(timezone.utc) - timedelta(days=90) if initial else None
+            alarm_tasks.append(
+                sync_site_alarms(
+                    session_factory,
+                    site_id,
+                    serial,
+                    cloud_reader=cloud_reader,
+                    since=since,
+                    max_pages=10 if initial else 1,
+                    page_size=100 if initial else 50,
+                )
+            )
+        alarm_results = await asyncio.gather(*alarm_tasks, return_exceptions=True)
+        for (site_id, _serial), result in zip(sites, alarm_results):
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+            if isinstance(result, BaseException):
+                if site_id not in alarm_failing:
+                    log.warning("Alarm sync failed for site %s", site_id, exc_info=result)
+                alarm_failing.add(site_id)
+            else:
+                alarm_synced_sites.add(site_id)
+                if site_id in alarm_failing:
+                    log.info("Alarm sync recovered for site %s", site_id)
+                    alarm_failing.discard(site_id)
         await asyncio.sleep(interval_seconds)

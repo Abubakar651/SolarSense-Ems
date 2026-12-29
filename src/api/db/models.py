@@ -19,6 +19,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -200,3 +201,27 @@ class PanelWash(Base):
     site_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("sites.id", ondelete="CASCADE"), primary_key=True)
     washed_on: Mapped[date] = mapped_column(Date, primary_key=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now)
+
+
+class InverterAlarm(Base):
+    """
+    GoodWe SEMS+ alarm and grid-loss protection fault row synced from `/sems-alarm/api/alarm/page`.
+    Active alarms (`status='Active'`) have `ended_at=None` and update in place when recovered.
+    """
+
+    __tablename__ = "inverter_alarms"
+    __table_args__ = (
+        CheckConstraint("status IN ('Active', 'Recovered')", name="ck_inverter_alarms_status"),
+        Index("ix_inverter_alarms_site_started", "site_id", "started_at"),
+    )
+
+    site_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("sites.id", ondelete="CASCADE"), primary_key=True)
+    warning_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    warning_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    alarm_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    severity: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    duration_minutes: Mapped[float] = mapped_column(Float, nullable=False)
+    is_grid_loss: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

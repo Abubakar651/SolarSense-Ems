@@ -16,12 +16,14 @@ Not generated (no trustworthy source yet): outage_risk, weekly_digest.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 import uuid
 from zoneinfo import ZoneInfo
 
 from src.api.insights import OutageEventOut
+from src.data_engineering.goodwe_cloud_reader import SEMSAlarmEventDTO
 
 SITE_TZ = ZoneInfo("Asia/Karachi")
 # Fixed namespace so ids are stable across restarts and servers.
@@ -109,6 +111,57 @@ def panels_dirty_alert(
             created_at=datetime.combine(date.fromisoformat(as_of), time(9, 0), SITE_TZ),
         )
     ]
+
+
+def sems_alarm_outage_alerts(
+    user_id: uuid.UUID,
+    alarms: Sequence[SEMSAlarmEventDTO],
+    *,
+    now: datetime | None = None,
+) -> list[AlertCandidate]:
+    """
+    One alert per SEMS+ `is_grid_loss` alarm with companion protection faults inside its window.
+
+    Deterministic IDs (`sems:{warning_id}`) let an `Active` alert update in place to `Recovered`
+    without duplicating or resetting `read_at`.
+    """
+    ref_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    margin = timedelta(minutes=2)
+    out: list[AlertCandidate] = []
+    for outage in alarms:
+        if not outage.is_grid_loss:
+            continue
+        start_utc = outage.started_at.astimezone(timezone.utc)
+        end_utc = outage.ended_at.astimezone(timezone.utc) if outage.ended_at is not None else max(start_utc, ref_now)
+        raw_minutes = max(outage.duration_minutes, (end_utc - start_utc).total_seconds() / 60.0)
+        minutes = round(raw_minutes)
+
+        related: list[str] = []
+        seen_names: set[str] = {outage.alarm_name}
+        for other in alarms:
+            if other is outage or other.is_grid_loss or other.alarm_name in seen_names:
+                continue
+            o_start = other.started_at.astimezone(timezone.utc)
+            o_end = other.ended_at.astimezone(timezone.utc) if other.ended_at is not None else max(o_start, ref_now)
+            if o_start <= end_utc + margin and o_end >= start_utc - margin:
+                seen_names.add(other.alarm_name)
+                related.append(other.alarm_name)
+
+        is_active = outage.status == "Active"
+        out.append(
+            AlertCandidate(
+                id=alert_id(user_id, "grid_outage", f"sems:{outage.warning_id}"),
+                kind="grid_outage",
+                severity="crit" if (is_active or minutes >= CRITICAL_OUTAGE_MINUTES) else "warn",
+                title=f"Grid outage {outage.status.lower()}",
+                detail=(
+                    f"Grid power was lost for {_duration_label(minutes)}. "
+                    f"Inverter faults: {', '.join([outage.alarm_name, *related])}."
+                ),
+                created_at=start_utc.astimezone(SITE_TZ),
+            )
+        )
+    return out
 
 
 def logged_outage_alerts(user_id: uuid.UUID, events: list[OutageEventOut]) -> list[AlertCandidate]:

@@ -18,9 +18,10 @@ from __future__ import annotations
 import asyncio
 import base64
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
+import re
 import time
 from typing import Any, Optional
 import zoneinfo
@@ -68,6 +69,122 @@ class SEMSCloudConfig:
     api_base: str = _DEFAULT_API_BASE
     timeout_seconds: float = 12.0
     cache_ttl_seconds: float = 30.0
+
+
+_GRID_LOSS_CODES = frozenset({"E-G3-0-0"})
+_GRID_LOSS_KEYWORDS = ("grid power outage", "grid loss", "utility loss", "vac failure")
+_DURATION_TOKEN_RE = re.compile(r"(\d+)\s*([dhms])", re.IGNORECASE)
+_DURATION_UNITS_SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+@dataclass(frozen=True, slots=True)
+class SEMSAlarmEventDTO:
+    """Normalized GoodWe SEMS+ alarm or protection fault event (`sems-alarm/api/alarm/page`)."""
+
+    warning_id: str
+    warning_code: str
+    alarm_name: str
+    severity: str
+    status: str
+    started_at: datetime
+    ended_at: Optional[datetime]
+    duration_minutes: float
+    is_grid_loss: bool
+
+
+def _parse_sems_timestamp_utc(text_val: Any, epoch_ms_val: Any) -> Optional[datetime]:
+    """Parses a SEMS+ alarm timestamp (`Asia/Karachi` string or epoch-ms) into UTC-aware datetime."""
+    if isinstance(text_val, str) and text_val.strip():
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+            try:
+                return datetime.strptime(text_val.strip(), fmt).replace(tzinfo=_TZ).astimezone(timezone.utc)
+            except ValueError:
+                continue
+    if epoch_ms_val is not None and str(epoch_ms_val).strip():
+        try:
+            ms = float(epoch_ms_val)
+            if ms > 0:
+                return datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc)
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return None
+
+
+def _parse_duration_minutes(raw: Any) -> Optional[float]:
+    """Parses GoodWe duration labels such as '1h 1m 1s', '20m 6s', or '53s' into minutes."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    matches = _DURATION_TOKEN_RE.findall(raw)
+    if not matches:
+        return None
+    total_seconds = sum(int(num) * _DURATION_UNITS_SECONDS[unit.lower()] for num, unit in matches)
+    return total_seconds / 60.0
+
+
+def _normalize_alarm_severity(raw_level: Any) -> str:
+    text = str(raw_level or "").strip().lower()
+    if "alarm" in text:
+        return "Alarm"
+    if "warn" in text:
+        return "Warning"
+    if "fault" in text:
+        return "Fault"
+    return "Warning"
+
+
+def parse_sems_alarm_item(
+    item: dict[str, Any],
+    *,
+    now: Optional[datetime] = None,
+) -> Optional[SEMSAlarmEventDTO]:
+    """Converts one raw row from `/sems-alarm/api/alarm/page` into a `SEMSAlarmEventDTO`."""
+    warning_id = str(item.get("warningid") or item.get("warningId") or "").strip()
+    if not warning_id:
+        return None
+
+    started_at = _parse_sems_timestamp_utc(item.get("happentimes"), item.get("happentime"))
+    if started_at is None:
+        return None
+
+    warning_code = str(item.get("warning_code") or item.get("warningCode") or "").strip()
+    alarm_name = str(
+        item.get("warningNameEn") or item.get("warningname") or item.get("warningName") or warning_code or "Unknown"
+    ).strip()
+
+    raw_status = item.get("status")
+    is_active = str(raw_status).strip() == "0"
+    status = "Active" if is_active else "Recovered"
+
+    if is_active:
+        # SEMS+ populates recoverytimes with happentimes + ~3s on active alarms; never treat as ended.
+        ended_at: Optional[datetime] = None
+        parsed_dur = _parse_duration_minutes(item.get("duration"))
+        if parsed_dur is not None:
+            duration_minutes = max(0.0, parsed_dur)
+        else:
+            ref_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+            duration_minutes = max(0.0, (ref_now - started_at).total_seconds() / 60.0)
+    else:
+        ended_at = _parse_sems_timestamp_utc(item.get("recoverytimes"), item.get("recoverytime"))
+        if ended_at is not None and ended_at >= started_at:
+            duration_minutes = (ended_at - started_at).total_seconds() / 60.0
+        else:
+            duration_minutes = max(0.0, _parse_duration_minutes(item.get("duration")) or 0.0)
+
+    name_lower = alarm_name.lower()
+    is_grid_loss = (warning_code in _GRID_LOSS_CODES) or any(kw in name_lower for kw in _GRID_LOSS_KEYWORDS)
+
+    return SEMSAlarmEventDTO(
+        warning_id=warning_id,
+        warning_code=warning_code,
+        alarm_name=alarm_name,
+        severity=_normalize_alarm_severity(item.get("alarmLevel") or item.get("warninglevel")),
+        status=status,
+        started_at=started_at,
+        ended_at=ended_at,
+        duration_minutes=round(duration_minutes, 2),
+        is_grid_loss=is_grid_loss,
+    )
 
 
 class GoodWeCloudError(RuntimeError):
@@ -291,6 +408,66 @@ class GoodWeCloudReader:
             "/sems-alarm/api/alarm/statistics",
             json_body={"status": 0, "stationId": self.config.station_id},
         )
+
+    async def fetch_alarm_page(self, *, page_index: int = 1, page_size: int = 100) -> dict[str, Any]:
+        """Fetches one page of historical & active alarms from `sems-alarm/api/alarm/page`."""
+        if page_index < 1 or page_size < 1:
+            raise ValueError("page_index and page_size must be positive integers")
+        return await self._request_json(
+            "POST",
+            "/sems-alarm/api/alarm/page",
+            json_body={
+                "stationId": self.config.station_id,
+                "pageIndex": page_index,
+                "pageSize": page_size,
+            },
+        )
+
+    async def fetch_alarm_history(
+        self,
+        *,
+        since: Optional[datetime] = None,
+        max_pages: int = 10,
+        page_size: int = 100,
+        now: Optional[datetime] = None,
+    ) -> list[SEMSAlarmEventDTO]:
+        """
+        Paginates `/sems-alarm/api/alarm/page` (newest first), normalizes rows into
+        `SEMSAlarmEventDTO`, deduplicates by `warning_id`, and stops early at `since`.
+        """
+        since_utc = since.astimezone(timezone.utc) if since is not None else None
+        ref_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        seen: dict[str, SEMSAlarmEventDTO] = {}
+
+        for page_index in range(1, max_pages + 1):
+            payload = await self.fetch_alarm_page(page_index=page_index, page_size=page_size)
+            raw_items = payload.get("dataList") or []
+            if not raw_items:
+                break
+
+            oldest_on_page: Optional[datetime] = None
+            for raw in raw_items:
+                if not isinstance(raw, dict):
+                    continue
+                dto = parse_sems_alarm_item(raw, now=ref_now)
+                if dto is None:
+                    continue
+                if oldest_on_page is None or dto.started_at < oldest_on_page:
+                    oldest_on_page = dto.started_at
+                if since_utc is not None and dto.started_at < since_utc:
+                    continue
+                seen[dto.warning_id] = dto
+
+            total = payload.get("total")
+            total_int = int(total) if isinstance(total, (int, float, str)) and str(total).isdigit() else None
+            if len(raw_items) < page_size:
+                break
+            if total_int is not None and page_index * page_size >= total_int:
+                break
+            if since_utc is not None and oldest_on_page is not None and oldest_on_page < since_utc:
+                break
+
+        return sorted(seen.values(), key=lambda e: (e.started_at, e.warning_id))
 
     async def fetch_env_contribution(self) -> dict[str, Any]:
         """Fetches lifetime CO2, trees, and coal savings from `stations/env/contribution`."""

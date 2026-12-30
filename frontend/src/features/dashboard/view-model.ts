@@ -1,6 +1,7 @@
 import { backupHours, backupHoursAt } from '@/lib/backup-hours';
 import { todayInKarachi } from '@/lib/freshness';
 import { pad } from '@/lib/format';
+import type { FlowDetailContext } from '@/components/charts/flow-details';
 import type { ClockTime, DayPlan } from '@/types/domain/energy';
 import type { InverterReading } from '@/types/domain/inverter';
 
@@ -74,8 +75,12 @@ function measuredNow(reading: Extract<InverterReading, { status: 'online' }>): P
 
 function flowSummaryOf(p: PowerNow, source: NowSource): string {
   const d = source === 'live' ? 2 : 1;
+  const lead =
+    p.solarKw > 0
+      ? `Solar ${p.solarKw.toFixed(d)} kW is powering your home (${p.loadKw.toFixed(d)} kW)`
+      : `Home is using ${p.loadKw.toFixed(d)} kW with no solar output`;
   return (
-    `Solar ${p.solarKw.toFixed(d)} kW is powering your home (${p.loadKw.toFixed(d)} kW)` +
+    lead +
     (p.chargeKw > 0 ? ` and charging the battery (${p.chargeKw.toFixed(d)} kW)` : '') +
     (p.dischargeKw > 0 ? `, with the battery supplying ${p.dischargeKw.toFixed(d)} kW` : '') +
     (p.exportKw > 0 ? `, with ${p.exportKw.toFixed(d)} kW exported to the grid` : '') +
@@ -197,6 +202,74 @@ export function dayFacts(plan: DayPlan): DayFacts {
     savedTodayPkr,
     peakSolar: { kw: peakKw, hour: plan.solar.indexOf(peakKw) },
     peakStart: `${pad(plan.peakStartHour)}:00`,
+  };
+}
+
+/** Rich telemetry context for the interactive Energy Flow popovers on /dashboard. */
+export function buildDashboardFlowDetail(
+  plan: DayPlan,
+  now: ClockTime,
+  reading: InverterReading | null,
+  snap: DashboardSnapshot,
+  facts: DayFacts,
+): FlowDetailContext {
+  const live = reading?.status === 'online' ? reading.data : null;
+  const isPeak = inPeak(plan, now.hour);
+  const activeRatePkr = isPeak ? plan.tariff.peakPkr : plan.tariff.offPeakPkr;
+  const updatedAt =
+    live?.timestamp != null
+      ? live.timestamp.slice(11, 16)
+      : undefined;
+
+  return {
+    solar: {
+      ratedKwp: 7.02,
+      panelCount: 12,
+      peakSolarKw: facts.peakSolar.kw,
+      peakSolarHour: facts.peakSolar.hour,
+      todayPvKwh: live?.todayPvKwh,
+      pv1Kw: live ? live.pv1PowerW / 1000 : null,
+      pv2Kw: live ? live.pv2PowerW / 1000 : null,
+    },
+    battery: {
+      capacityKwh: plan.batteryCapacityKwh,
+      reserveFloorKwh: plan.reserveFloorKwh,
+      nocturnalReservePct: 55,
+      backupHours: snap.backupHours,
+      statusText: snap.batterySub,
+      mode: live?.batteryMode,
+      voltageV: live?.batteryVoltageV ?? null,
+      currentA: live?.batteryCurrentA ?? null,
+      sohPct: live?.batterySohPct ?? null,
+      tempC: live?.batteryTempC ?? null,
+      todayChargeKwh: live?.todayBatteryChargeKwh,
+      todayDischargeKwh: live?.todayBatteryDischargeKwh,
+    },
+    grid: {
+      activeRatePkr,
+      isPeak,
+      exportRatePkr: plan.tariff.exportPkr,
+      peakWindow: `${pad(plan.peakStartHour)}:00–${pad(plan.peakEndHour)}:00`,
+      peakCountdown: snap.peakCountdown,
+      gridMode: live?.gridMode,
+      voltageV: live?.gridVoltageV ?? null,
+      frequencyHz: live?.gridFrequencyHz ?? null,
+      todayImportKwh: live?.todayImportKwh,
+      todayExportKwh: live?.todayExportKwh,
+    },
+    home: {
+      todayLoadKwh: live?.todayLoadKwh,
+    },
+    inverter: {
+      modelName: live?.modelName ?? 'GoodWe GW10K-ES-C10',
+      serialNumber: live?.serialNumber ?? '9010KESC253L0146',
+      workMode: live?.workMode,
+      source: snap.source,
+      updatedAt,
+      tempAirC: live?.inverterTempAirC ?? null,
+      tempRadiatorC: live?.inverterTempRadiatorC ?? null,
+      hour: now.hour,
+    },
   };
 }
 

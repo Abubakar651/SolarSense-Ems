@@ -1,92 +1,27 @@
-/* ---------- House flow (dashboard toggle; lines and labels come from flow.css) ---------- */
+/* ---------- House flow (2.5D architectural SVG; conduits and popovers live in flow.css) ---------- */
 .flow svg.house-flow {
-  max-width: 560px;
+  max-width: 640px;
 }
 .house-flow .nl {
-  font-size: 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  fill: var(--muted);
 }
 .house-flow .nv {
   font-size: 16px;
+  font-weight: 700;
+  fill: var(--text);
 }
-.house-flow .hf-ground {
-  stroke: var(--line-strong);
-  stroke-width: 1.5;
+.house-flow .hf-node-group,
+.house-flow .hf-sky-orb,
+.house-flow .hf-callouts > g {
+  transition: opacity 180ms ease-out;
 }
-.house-flow .hf-sun circle {
-  fill: var(--subtle);
-  stroke: var(--line-strong);
-  stroke-width: 1.5;
+.house-flow .is-dimmed {
+  opacity: 0.34;
 }
-.house-flow .hf-sun line {
-  stroke: var(--line-strong);
-  stroke-width: 2;
-  stroke-linecap: round;
-}
-.house-flow .hf-sun.on circle {
-  fill: var(--accent);
-  stroke: var(--accent);
-}
-.house-flow .hf-sun.on line {
-  stroke: var(--accent);
-}
-.house-flow .hf-pylon {
-  fill: none;
-  stroke: var(--muted);
-  stroke-width: 1.75;
-  stroke-linejoin: round;
-}
-.house-flow .hf-wall {
-  fill: #fff;
-  stroke: var(--line-strong);
-  stroke-width: 1.5;
-}
-.house-flow .hf-roof {
-  fill: var(--subtle);
-  stroke: var(--line-strong);
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-}
-.house-flow .hf-panel {
-  fill: var(--primary);
-  stroke: var(--tint-3);
-  stroke-width: 0.75;
-}
-.house-flow .hf-glow {
-  fill: var(--accent);
-  transition: opacity 0.6s ease;
-}
-.house-flow .hf-door {
-  fill: var(--tint-2);
-  stroke: var(--line-strong);
-}
-.house-flow .hf-win {
-  fill: var(--well);
-  stroke: var(--line-strong);
-  transition: fill 0.6s ease;
-}
-.house-flow .hf-win.on {
-  fill: color-mix(in srgb, var(--accent) 35%, #fff);
-}
-.house-flow .hf-inv {
-  fill: #fff;
-  stroke: var(--primary);
-  stroke-width: 1.5;
-}
-.house-flow .hf-bat {
-  fill: #fff;
-  stroke: var(--primary);
-  stroke-width: 1.5;
-}
-.house-flow .hf-bat-fill {
-  fill: var(--ok);
-  transition:
-    y 0.6s ease,
-    height 0.6s ease;
-}
-.flow .ln.cut {
-  stroke: var(--bad);
-  stroke-width: 2;
-  stroke-dasharray: 2 6;
+.house-flow .is-focused {
+  filter: drop-shadow(0 0 8px rgba(13, 24, 54, 0.22));
 }
 
 /* ---------- Today's energy ---------- */

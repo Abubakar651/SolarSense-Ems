@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { FlowDiagram } from '@/components/charts/flow-diagram';
+import type { FlowDetailContext } from '@/components/charts/flow-details';
 import { HouseFlow } from '@/components/charts/house-flow';
 import { CardHeader } from '@/components/ui/card-header';
 import { Seg } from '@/components/ui/seg';
@@ -12,9 +13,17 @@ const FLOW_VIEWS = [
   { value: 'diagram', label: 'Diagram' },
 ] as const;
 
-/** Where the power is going now, drawn as a house or as a node diagram. */
-export function EnergyFlowCard({ snap }: { snap: DashboardSnapshot }) {
+/** Where the power is going now, drawn as an interactive 2.5D house or central-hub diagram. */
+export function EnergyFlowCard({
+  snap,
+  detail,
+}: {
+  snap: DashboardSnapshot;
+  detail?: FlowDetailContext;
+}) {
   const [view, setView] = useState<'house' | 'diagram'>('house');
+  const decimals = snap.source === 'live' ? 2 : 1;
+  const gridDown = snap.grid.tone === 'bad';
 
   return (
     <div className="card">
@@ -44,11 +53,17 @@ export function EnergyFlowCard({ snap }: { snap: DashboardSnapshot }) {
         {view === 'house' ? (
           <HouseFlow
             {...snap}
-            decimals={snap.source === 'live' ? 2 : 1}
-            gridDown={snap.grid.tone === 'bad'}
+            decimals={decimals}
+            gridDown={gridDown}
+            detail={detail}
           />
         ) : (
-          <FlowDiagram {...snap} decimals={snap.source === 'live' ? 2 : 1} />
+          <FlowDiagram
+            {...snap}
+            decimals={decimals}
+            gridDown={gridDown}
+            detail={detail}
+          />
         )}
       </div>
       <p className="sr-only" id="flow-sum">

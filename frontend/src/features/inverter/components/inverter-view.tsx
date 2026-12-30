@@ -5,6 +5,7 @@ import { ErrorState } from '@/components/ui/error-state';
 import { KpiCard, KpiStrip } from '@/components/ui/kpi-card';
 import { PageHeader } from '@/components/ui/page-header';
 import { FlowDiagram } from '@/components/charts/flow-diagram';
+import type { FlowDetailContext } from '@/components/charts/flow-details';
 import { TodayEnergyCard } from '@/features/energy/components/today-energy-card';
 import { todayFromReading } from '@/features/energy/today';
 import type { InverterReading } from '@/types/domain/inverter';
@@ -37,6 +38,47 @@ export function InverterView({ result }: { result: InverterReading }) {
   }
 
   const { data, isSample } = result;
+  const flowDetail: FlowDetailContext = {
+    solar: {
+      ratedKwp: 7.02,
+      panelCount: 12,
+      todayPvKwh: data.todayPvKwh,
+      pv1Kw: data.pv1PowerW / 1000,
+      pv2Kw: data.pv2PowerW / 1000,
+    },
+    battery: {
+      capacityKwh: 5.12,
+      reserveFloorKwh: 0.768,
+      nocturnalReservePct: 55,
+      mode: data.batteryMode,
+      statusText: batteryFlow(data.batteryPowerW),
+      voltageV: data.batteryVoltageV,
+      currentA: data.batteryCurrentA,
+      sohPct: data.batterySohPct,
+      tempC: data.batteryTempC,
+      todayChargeKwh: data.todayBatteryChargeKwh,
+      todayDischargeKwh: data.todayBatteryDischargeKwh,
+    },
+    grid: {
+      gridMode: data.gridMode,
+      voltageV: data.gridVoltageV,
+      frequencyHz: data.gridFrequencyHz,
+      todayImportKwh: data.todayImportKwh,
+      todayExportKwh: data.todayExportKwh,
+    },
+    home: {
+      todayLoadKwh: data.todayLoadKwh,
+    },
+    inverter: {
+      modelName: data.modelName,
+      serialNumber: data.serialNumber,
+      workMode: data.workMode,
+      source: isSample ? 'plan' : 'live',
+      updatedAt: readingTime(data.timestamp),
+      tempAirC: data.inverterTempAirC,
+      tempRadiatorC: data.inverterTempRadiatorC,
+    },
+  };
   return (
     <section data-route="inverter">
       <PageHeader
@@ -94,7 +136,12 @@ export function InverterView({ result }: { result: InverterReading }) {
       <div className="card" style={{ marginTop: 'var(--sp-4)' }}>
         <CardHeader title="Energy flow" />
         <div className="flow">
-          <FlowDiagram {...flowValues(data)} decimals={2} />
+          <FlowDiagram
+            {...flowValues(data)}
+            decimals={2}
+            gridDown={data.isBlackout}
+            detail={flowDetail}
+          />
         </div>
       </div>
       <div className="g-3 grid" style={{ marginTop: 'var(--sp-4)' }}>

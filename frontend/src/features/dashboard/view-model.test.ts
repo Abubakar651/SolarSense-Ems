@@ -60,6 +60,13 @@ describe('dashboardSnapshot', () => {
     expect(at(12).flowSummary.endsWith('. No grid power is being used.')).toBe(true);
   });
 
+  it('uses clear zero-solar phrasing when solar output is 0 kW', () => {
+    const snap = at(23);
+    expect(snap.solarKw).toBe(0);
+    expect(snap.flowSummary).toContain('with no solar output');
+    expect(snap.flowSummary).not.toContain('Solar 0.0 kW is powering');
+  });
+
   it('gives a non-negative backup time that shrinks with a lower battery level', () => {
     expect(Number(at(15).backupHours)).toBeGreaterThan(Number(at(3).backupHours));
     for (let hour = 0; hour < 24; hour++)

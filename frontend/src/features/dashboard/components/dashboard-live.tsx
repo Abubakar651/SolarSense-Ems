@@ -17,7 +17,7 @@ import type { ActionResult } from '@/services/http/action-result';
 import type { AttentionItem } from '../attention';
 import type { VisionFrameVerdict } from '../actions';
 import { useInverterReading } from '../use-inverter-reading';
-import { dashboardSnapshot, dayFacts, forecastNote } from '../view-model';
+import { buildDashboardFlowDetail, dashboardSnapshot, dayFacts, forecastNote } from '../view-model';
 import { AttentionList } from './attention-list';
 import { ChartLegend } from './chart-legend';
 import { ClockBadge } from './clock-badge';
@@ -52,6 +52,7 @@ export function DashboardLive({
   const reading = useInverterReading(initialReading, readInverter);
   const snap = dashboardSnapshot(plan, now, reading);
   const facts = dayFacts(plan);
+  const flowDetail = buildDashboardFlowDetail(plan, now, reading, snap, facts);
   const offline = snap.source === 'offline';
   const note = forecastNote(plan);
   const today =
@@ -155,7 +156,7 @@ export function DashboardLive({
       </div>
 
       <div className="g-21 grid" style={{ marginTop: 'var(--sp-4)' }}>
-        <EnergyFlowCard snap={snap} />
+        <EnergyFlowCard snap={snap} detail={flowDetail} />
         <div className="grid" style={{ alignContent: 'start' }}>
           <div className="card">
             <CardHeader

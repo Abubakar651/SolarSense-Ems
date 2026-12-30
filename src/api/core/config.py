@@ -56,6 +56,8 @@ class AppSettings:
     sems_station_id: str | None = None
     sems_inverter_serial: str | None = None
     sems_model_name: str = "GW10K-ES-C10"
+    # Hours between scheduled ML retrain cycles; 0 disables background retraining.
+    ml_retrain_interval_hours: int = 0
 
     def sems_cloud_config(self) -> SEMSCloudConfig | None:
         """Builds a SEMSCloudConfig when SEMS+ cloud credentials are present."""
@@ -162,4 +164,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> AppSettings:
         sems_station_id=env.get("SEMS_STATION_ID", "").strip() or None,
         sems_inverter_serial=env.get("SEMS_INVERTER_SERIAL", "").strip() or None,
         sems_model_name=env.get("SEMS_MODEL_NAME", "").strip() or "GW10K-ES-C10",
+        ml_retrain_interval_hours=_non_negative_int(env, "ML_RETRAIN_INTERVAL_HOURS", 0),
     )

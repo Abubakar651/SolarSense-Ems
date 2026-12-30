@@ -765,16 +765,8 @@ class EMSDataRepository:
         """The full-dataset (11,136 rows) feature frame for an ML task (see build_task_frame)."""
         return build_task_frame(self._df, task)
 
-    def _ensure_forecast_cache(self) -> Dict[str, Any]:
-        """
-        Lazily loads the 3 trained forecasters from disk and materialises the full-dataset
-        feature matrices as resident, read-only, C-contiguous float64 NumPy arrays - exactly once.
-        Subsequent use_forecasts=True slices are O(1) array slices + in-memory inference
-        (no joblib I/O, no rolling-feature recomputation).
-        """
-        if self._forecast_cache is not None:
-            return self._forecast_cache
-
+    def _build_forecast_cache(self) -> Dict[str, Any]:
+        """Loads all 3 forecasters from disk and materialises read-only contiguous feature matrices."""
         # Local imports: forecaster modules import this module at top level (avoid circular import)
         from src.forecast.train_solar_pv import SolarPVForecaster
         from src.forecast.train_factory_load import FactoryLoadForecaster
@@ -790,7 +782,7 @@ class EMSDataRepository:
             mat.setflags(write=False)
             return mat
 
-        self._forecast_cache = {
+        return {
             "solar_model": solar_model,
             "load_model": load_model,
             "outage_model": outage_model,
@@ -798,11 +790,26 @@ class EMSDataRepository:
             "X_load": _resident_matrix("load", list(load_model.feature_names)),
             "X_outage": _resident_matrix("outage", list(outage_model.feature_names)),
         }
+
+    def _ensure_forecast_cache(self) -> Dict[str, Any]:
+        """
+        Lazily loads the 3 trained forecasters from disk and materialises the full-dataset
+        feature matrices as resident, read-only, C-contiguous float64 NumPy arrays - exactly once.
+        Subsequent use_forecasts=True slices are O(1) array slices + in-memory inference
+        (no joblib I/O, no rolling-feature recomputation).
+        """
+        if self._forecast_cache is None:
+            self._forecast_cache = self._build_forecast_cache()
         return self._forecast_cache
 
     def warm_forecasters(self) -> None:
         """Eagerly builds the forecast cache (call once from the FastAPI lifespan startup hook)."""
         self._ensure_forecast_cache()
+
+    def reload_forecasters(self) -> None:
+        """Atomically rebuilds and swaps the in-memory forecast cache after model promotion/rollback."""
+        fresh = self._build_forecast_cache()
+        self._forecast_cache = fresh
 
     def forecasters(self) -> Tuple[Any, Any, Any]:
         """The loaded (solar, load, outage) forecasters, for inference on frames outside the dataset."""

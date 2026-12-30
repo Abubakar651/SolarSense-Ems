@@ -58,6 +58,13 @@ class OutageRiskPredictor:
     ) -> None:
         self.base_model = base_model
         self.calibrator = calibrator
+        self._booster = getattr(base_model, "booster_", None) if base_model is not None else None
+        if calibrator is not None and hasattr(calibrator, "coef_") and hasattr(calibrator, "intercept_"):
+            self._platt_coef: Optional[float] = float(np.asarray(calibrator.coef_).ravel()[0])
+            self._platt_intercept: Optional[float] = float(np.asarray(calibrator.intercept_).ravel()[0])
+        else:
+            self._platt_coef = None
+            self._platt_intercept = None
         self.feature_names = feature_names or []
         self.optimal_threshold = optimal_threshold
         self.metadata = metadata or {}
@@ -111,13 +118,19 @@ class OutageRiskPredictor:
 
         X_arr = np.ascontiguousarray(X_24, dtype=np.float64)
 
-        # 1. Base uncalibrated prediction with single-threading
-        raw_probs = self.base_model.predict_proba(X_arr, num_threads=1)[:, 1]
+        # 1. Direct C++ LightGBM booster inference removes sklearn wrapper overhead
+        if self._booster is not None:
+            raw_probs = np.asarray(self._booster.predict(X_arr, num_threads=1), dtype=np.float64)
+        else:
+            raw_probs = self.base_model.predict_proba(X_arr, num_threads=1)[:, 1]
         clipped_raw = np.clip(raw_probs, 1e-6, 1.0 - 1e-6)
 
-        # 2. Platt Sigmoid Calibration via learned Logistic Regression on log-odds
-        log_odds = logit(clipped_raw).reshape(-1, 1)
-        calibrated_probs = self.calibrator.predict_proba(log_odds)[:, 1]
+        # 2. Vectorized Platt Sigmoid Calibration on log-odds
+        if self._platt_coef is not None and self._platt_intercept is not None:
+            calibrated_probs = expit(self._platt_coef * logit(clipped_raw) + self._platt_intercept)
+        else:
+            log_odds = logit(clipped_raw).reshape(-1, 1)
+            calibrated_probs = self.calibrator.predict_proba(log_odds)[:, 1]
 
         # 3. Probability bounds guarantee
         final_probs = np.clip(calibrated_probs, 0.0, 1.0)

@@ -31,9 +31,13 @@ class PanelWashOut(BaseModel):
 
 
 @router.post("/washes", status_code=status.HTTP_201_CREATED, response_model=PanelWashOut)
-def record_panel_wash(site: MySite, session: DbSession, now: Now) -> PanelWashOut:
+def record_panel_wash(request: Request, site: MySite, session: DbSession, now: Now) -> PanelWashOut:
     """Records that the panels were washed today. Idempotent per day."""
-    return PanelWashOut(washed_on=record_wash(session, site.site_id, now).isoformat())
+    washed = record_wash(session, site.site_id, now)
+    cache = getattr(request.app.state, "site_samples", None)
+    if cache is not None and hasattr(cache, "invalidate"):
+        cache.invalidate(site.site_id)
+    return PanelWashOut(washed_on=washed.isoformat())
 
 
 @router.get("/washes", response_model=list[PanelWashOut])

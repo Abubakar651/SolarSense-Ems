@@ -345,6 +345,85 @@ def _horizon_matrix(frame: pl.DataFrame, task: str, feature_names: Sequence[str]
     )
 
 
+def _target_lag_columns(hist: FloatVec, target_col: str) -> dict[str, FloatVec]:
+    """
+    Exact causal lags for the 24 forecast hours immediately following a 192-hour history vector,
+    matching build_task_frame()'s shift(24/48/168) and shift(24).rolling_mean(168, min_samples=1).
+    """
+    h = np.asarray(hist, dtype=np.float64)
+    if h.size != HISTORY_HOURS:
+        raise ValueError(f"Expected {HISTORY_HOURS} history hours, got {h.size}")
+    lag_24 = h[168:192]
+    lag_48 = h[144:168]
+    lag_168 = h[24:48]
+    # Polars shift(24).rolling_mean(168) at abs idx 192+i covers inclusive [i+1 .. 168+i] -> slice [i+1 : 169+i]
+    cs = np.empty(HISTORY_HOURS + 1, dtype=np.float64)
+    cs[0] = 0.0
+    np.cumsum(h, out=cs[1:])
+    roll_7d = (cs[169:193] - cs[1:25]) / 168.0
+    return {
+        f"{target_col}_lag_24h": lag_24,
+        f"{target_col}_lag_48h": lag_48,
+        f"{target_col}_lag_168h": lag_168,
+        f"{target_col}_rolling_mean_7d_lag24": roll_7d,
+        "lag_24h": lag_24,
+        "lag_48h": lag_48,
+        "lag_168h": lag_168,
+        "rolling_mean_7d_lag24": roll_7d,
+    }
+
+
+def _build_live_horizon_matrices(
+    day_start: datetime,
+    history: HourlyHistory,
+    weather: WeatherHours,
+    solar_feats: Sequence[str],
+    load_feats: Sequence[str],
+    outage_feats: Sequence[str],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Zero-DataFrame NumPy feature assembly for the 24-hour live forecast horizon.
+    Bit-for-bit aligned with build_task_frame(live_feature_frame(...), task).
+    """
+    local_start = day_start.astimezone(PKT_TZ)
+    dts = [local_start + timedelta(hours=i) for i in range(HORIZON_HOURS)]
+    hour = np.array([t.hour for t in dts], dtype=np.float64)
+    weekday = np.array([t.isoweekday() for t in dts], dtype=np.float64)
+    month = np.array([t.month for t in dts], dtype=np.float64)
+    day_of_month = np.array([t.day for t in dts], dtype=np.float64)
+    shift_id = np.where((hour >= 8) & (hour <= 16), 1.0, np.where((hour >= 16) & (hour <= 23), 2.0, 0.0))
+
+    shared: dict[str, FloatVec] = {
+        "hour": hour,
+        "weekday": weekday,
+        "month": month,
+        "day_of_month": day_of_month,
+        "hour_sin": np.sin(2.0 * np.pi * hour / 24.0),
+        "hour_cos": np.cos(2.0 * np.pi * hour / 24.0),
+        "month_sin": np.sin(2.0 * np.pi * month / 12.0),
+        "month_cos": np.cos(2.0 * np.pi * month / 12.0),
+        "factory_shift_id": shift_id,
+        "ghi_wm2": weather.ghi_wm2,
+        "dni_wm2": weather.dni_wm2,
+        "dhi_wm2": weather.dhi_wm2,
+        "temp_c": weather.temp_c,
+        "humidity_pct": weather.humidity_pct,
+        "wind_ms": weather.wind_ms,
+        "rain_mm": weather.rain_mm,
+    }
+
+    def assemble(feats: Sequence[str], target_col: str, hist_vec: FloatVec) -> np.ndarray:
+        cols = {**shared, **_target_lag_columns(hist_vec, target_col)}
+        mat = np.column_stack([cols[name] for name in feats])
+        return np.ascontiguousarray(mat, dtype=np.float64)
+
+    return (
+        assemble(solar_feats, "effective_solar_kw", history.solar_kw),
+        assemble(load_feats, "factory_load_kw", history.load_kw),
+        assemble(outage_feats, "outage_flag", history.outage_flag),
+    )
+
+
 def forecast_day(
     forecasters: tuple[_SolarModel, _LoadModel, _OutageModel],
     day_start: datetime,
@@ -352,12 +431,21 @@ def forecast_day(
     weather: WeatherHours,
 ) -> LiveForecast:
     """Solar, load (with p90) and outage probability for the 24 hours from `day_start`."""
+    if day_start.tzinfo is None:
+        raise ValueError("day_start must be timezone-aware")
     solar_model, load_model, outage_model = forecasters
-    frame = live_feature_frame(day_start, history, weather)
+    X_solar, X_load, X_outage = _build_live_horizon_matrices(
+        day_start,
+        history,
+        weather,
+        solar_model.feature_names,
+        load_model.feature_names,
+        outage_model.feature_names,
+    )
 
-    solar = solar_model.predict_24h(_horizon_matrix(frame, "solar", solar_model.feature_names))
-    load, load_p90 = load_model.predict_24h(_horizon_matrix(frame, "load", load_model.feature_names))
-    outage_prob = outage_model.predict_proba_24h(_horizon_matrix(frame, "outage", outage_model.feature_names))
+    solar = solar_model.predict_24h(X_solar)
+    load, load_p90 = load_model.predict_24h(X_load)
+    outage_prob = outage_model.predict_proba_24h(X_outage)
 
     local_start = day_start.astimezone(PKT_TZ)
     hours = [local_start + timedelta(hours=h) for h in range(HORIZON_HOURS)]

@@ -55,6 +55,7 @@ class SolarPVForecaster:
         max_capacity_kw: float = RESIDENTIAL_ARRAY_KWP,
     ) -> None:
         self.model = model
+        self._booster = getattr(model, "booster_", None) if model is not None else None
         self.feature_names = feature_names or []
         self.metadata = metadata or {}
         self.max_capacity_kw = float(
@@ -110,9 +111,12 @@ class SolarPVForecaster:
         if self.model is None:
             raise RuntimeError("Forecaster has not been fitted or loaded")
 
-        # 1. Single-threaded inference to eliminate OpenMP thread synchronization overhead
+        # 1. Direct C++ LightGBM booster inference removes sklearn wrapper overhead
         X_arr = np.ascontiguousarray(X_24, dtype=np.float64)
-        raw_preds = self.model.predict(X_arr, num_threads=1)
+        if self._booster is not None:
+            raw_preds = self._booster.predict(X_arr, num_threads=1)
+        else:
+            raw_preds = self.model.predict(X_arr, num_threads=1)
 
         # 2. Extract GHI vector for physical zero enforcement
         if ghi_24 is None:

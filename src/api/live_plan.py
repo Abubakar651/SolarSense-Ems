@@ -122,6 +122,10 @@ class LivePlanService:
         if len(self._forecasts) > self._max_sites:
             self._forecasts.popitem(last=False)
 
+    def invalidate_all(self) -> None:
+        """Clears cached per-site forecasts so promoted ML models take effect immediately."""
+        self._forecasts.clear()
+
     def _gap_fallback(
         self, site: UserSite, scaled: list[TelemetrySample], day: datetime
     ) -> tuple[Any, Any, Any]:

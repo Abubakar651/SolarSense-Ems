@@ -58,6 +58,7 @@ from src.api.telemetry_logger import (
     run_inverter_logger,
 )
 from src.api.user_site import MySite, UserSite
+from src.forecast.retrain_pipeline import load_latest_retrain_report, run_ml_retrain_scheduler
 from src.api.routers import account as account_router
 from src.api.routers import alerts as alerts_router
 from src.api.routers import auth as auth_router
@@ -207,9 +208,22 @@ async def lifespan(app: FastAPI):
                 cloud_reader=app.state.sems_cloud_reader,
             )
         )
+    retrain_task = None
+    if SETTINGS.ml_retrain_interval_hours > 0:
+        retrain_task = asyncio.create_task(
+            run_ml_retrain_scheduler(
+                repo=repo,
+                interval_hours=SETTINGS.ml_retrain_interval_hours,
+                on_promoted=app.state.live_plan.invalidate_all,
+            )
+        )
     try:
         yield
     finally:
+        if retrain_task is not None:
+            retrain_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await retrain_task
         if logger_task is not None:
             logger_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -1406,4 +1420,20 @@ async def get_inverter_live(site: MySite):
         raise
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Inverter offline or unreachable: {e}")
+
+
+@app.get("/api/ml/status", tags=["MLOps"])
+def get_ml_status() -> Dict[str, Any]:
+    """Returns loaded forecaster metadata, scheduler config, and latest retrain report summary."""
+    repo: EMSDataRepository = app.state.repo
+    solar_model, load_model, outage_model = repo.forecasters()
+    return {
+        "ml_retrain_interval_hours": SETTINGS.ml_retrain_interval_hours,
+        "models": {
+            "solar": solar_model.metadata,
+            "load": load_model.metadata,
+            "outage": outage_model.metadata,
+        },
+        "latest_retrain_report": load_latest_retrain_report(),
+    }
 

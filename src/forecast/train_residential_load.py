@@ -57,6 +57,8 @@ class ResidentialLoadForecaster:
     ) -> None:
         self.point_model = point_model
         self.p90_model = p90_model
+        self._point_booster = getattr(point_model, "booster_", None) if point_model is not None else None
+        self._p90_booster = getattr(p90_model, "booster_", None) if p90_model is not None else None
         self.feature_names = feature_names or []
         self.metadata = metadata or {}
 
@@ -94,10 +96,19 @@ class ResidentialLoadForecaster:
         if self.point_model is None or self.p90_model is None:
             raise RuntimeError("Models must be trained or loaded before running inference.")
         
-        X = np.asarray(feature_matrix, dtype=np.float64)
-        point = np.maximum(self.point_model.predict(X, num_threads=1), 0.0)
-        p90 = np.maximum(self.p90_model.predict(X, num_threads=1), 0.0)
-        p90 = np.maximum(p90, point)  # Non-crossing invariant
+        X = np.ascontiguousarray(feature_matrix, dtype=np.float64)
+        raw_point = (
+            self._point_booster.predict(X, num_threads=1)
+            if self._point_booster is not None
+            else self.point_model.predict(X, num_threads=1)
+        )
+        raw_p90 = (
+            self._p90_booster.predict(X, num_threads=1)
+            if self._p90_booster is not None
+            else self.p90_model.predict(X, num_threads=1)
+        )
+        point = np.ascontiguousarray(np.maximum(raw_point, 0.0), dtype=np.float64)
+        p90 = np.ascontiguousarray(np.maximum(np.maximum(raw_p90, 0.0), point), dtype=np.float64)
         return point, p90
 
 
@@ -128,14 +139,14 @@ def train_residential_load_model(
     h_idx = feature_names.index("hour")
     m_idx = feature_names.index("month")
 
-    # Sample weights: 2.0x during LESCO residential peak hours
-    sample_weights_train = np.ones_like(y_train)
-    for i in range(len(y_train)):
-        h = int(X_train[i, h_idx])
-        m = int(X_train[i, m_idx])
-        is_peak = h in policy.get_peak_hours_for_month(m)
-        if is_peak:
-            sample_weights_train[i] = 2.0
+    # Sample weights: 2.0x during LESCO residential peak hours (vectorized)
+    hours_train = X_train[:, h_idx].astype(np.int64)
+    months_train = X_train[:, m_idx].astype(np.int64)
+    is_peak_train = np.zeros(len(y_train), dtype=bool)
+    for m in np.unique(months_train):
+        peak_hrs = policy.get_peak_hours_for_month(int(m))
+        is_peak_train |= (months_train == m) & np.isin(hours_train, peak_hrs)
+    sample_weights_train = np.where(is_peak_train, 2.0, 1.0)
 
     # 1. Point Estimator
     point_model = lgb.LGBMRegressor(
@@ -186,9 +197,12 @@ def train_residential_load_model(
         metadata={"trained_at": datetime.now(PKT_TZ).isoformat()},
     )
 
-    forecaster.save(save_path)
-    # Also save to legacy path for backward compatibility
-    forecaster.save(LEGACY_MODEL_PATH)
+    save_path_p = Path(save_path)
+    mirror_legacy = save_path_p.resolve() == DEFAULT_MODEL_PATH.resolve()
+    forecaster.save(save_path_p)
+    # Only mirror to legacy path when saving the active default artifact (keeps staging/tmp runs isolated)
+    if mirror_legacy:
+        forecaster.save(LEGACY_MODEL_PATH)
 
     # Evaluate on test set
     y_pred, y_p90 = forecaster.predict_24h(X_test)
@@ -222,8 +236,9 @@ def train_residential_load_model(
         "avg_24h_inference_latency_ms": round(avg_latency_ms, 4),
     }
     forecaster.metadata["metrics"] = metrics
-    forecaster.save(save_path)
-    forecaster.save(LEGACY_MODEL_PATH)
+    forecaster.save(save_path_p)
+    if mirror_legacy:
+        forecaster.save(LEGACY_MODEL_PATH)
     return forecaster, metrics
 
 

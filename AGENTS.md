@@ -12,8 +12,11 @@ The platform supports two complementary operational profiles:
 * **Location:** Lahore, Pakistan ($31.52^\circ\text{ N}, 74.36^\circ\text{ E}$, Asia/Karachi UTC+05:00).
 * **Hardware:** 
   * $7.02\text{ kWp}$ DC Bifacial PV Array ($12 \times 585\text{ W}$).
-  * GoodWe ES / ES-Uniq Low-Voltage Hybrid Inverter (SN: `9010KESC253L0146`, rated up to $10.0\text{ kW}$).
-  * $5.12\text{ kWh}$ LiFePO4 Battery Pack ($51.2\text{ V}, 100\text{ Ah}$, 1C / $5.0\text{ kW}$ charge/discharge, $15\%$ emergency reserve $= 0.768\text{ kWh}$, $55\%$ nocturnal blackout reserve $= 2.816\text{ kWh}$).
+  * GoodWe ES / ES-Uniq Low-Voltage Hybrid Inverter (SN: `9010KESC253L0146`, model `GW10K-ES-C10`, rated up to $10.0\text{ kW}$).
+  * $5.12\text{ kWh}$ LiFePO4 Battery Pack ($51.2\text{ V}, 100\text{ Ah}$, 1C / $5.0\text{ kW}$ charge/discharge, $15\%$ emergency reserve $= 0.768\text{ kWh}$, $55\%$ nocturnal blackout reserve $= 2.816\text{ kWh}$; SEMS+ `BAT_SYS` virtual SN auto-discovered via `/relatedDevices`, e.g. `VD20010019010KESC253L0146`).
+* **Cloud Telemetry & Persistence Stack (Cloud-Only Baseline):**
+  * **GoodWe SEMS+ Reader (`src/data_engineering/goodwe_cloud_reader.py`):** Polls `stations/flow`, `stations/statistics`, `portal/stations/basic/info`, `equipments/{sn}/telemetry` (`INVERTER` + `BAT_SYS` for live PV1/PV2 strings, battery V/A/SOH/temp, grid V, backup V/W, inverter air temp — grid Hz & heatsink temp are not exposed by GoodWe cloud for `GW10K-ES-C10`), `equipments/{sn}/relatedDevices` (1h TTL cache), and `sems-alarm/api/alarm/page` (automated outage/fault sync using `pageIndex`/`pageSize`). Read endpoints require no `x-signature`.
+  * **Hybrid Storage Layer:** Live **Supabase PostgreSQL 17.12** (Session Pooler `:5432`, `postgresql+psycopg://...?sslmode=require`, Alembic at `0005_inverter_alarms`, RLS enabled on all `public` tables) for accounts, sites, `inverter_samples`, `inverter_alarms`, `alerts`, and `panel_washes`, paired with the decoupled resident **Polars/Parquet** `EMSDataRepository` (`11,976` hourly rows).
 * **Tariff Framework:** LESCO / NEPRA Calendar Year 2026 Residential Tariff A-1 Time-of-Use & Solar Prosumer Regulations (`S.R.O. 279(I)/2026`, `S.R.O. 251(I)/2026`, `S.R.O. 547(I)/2026`):
   * Peak ToU (Seasonal: Dec–Feb 17–21h, Mar–May 18–22h, Jun–Aug 19–23h, Sep–Nov 18–22h): **$46.85\text{ PKR/kWh}$**
   * Off-Peak (remaining 20 hours): **$34.53\text{ PKR/kWh}$**
@@ -41,6 +44,9 @@ The platform supports two complementary operational profiles:
 | **Domain Contracts** | `@dataclass(frozen=True, slots=True)` | Mutable dataclasses, untyped `dict` | Prevents in-place mutation bugs, cuts object RAM overhead by ~60%. |
 | **MILP Optimization** | `cvxpy` + `highs` (`highspy`) | CBC solver, `scipy.optimize` | C++ HiGHS solves 24h MILPs in 8–15 ms with deterministic optimality tolerances. |
 | **Financial Math** | `decimal.Decimal` (`ROUND_HALF_EVEN`) | `float` for cumulative PKR billing totals | Eliminates IEEE 754 floating-point drift across thousands of billing hours. |
+| **Tabular ML & MLOps** | `lightgbm` direct `booster_.predict`, vectorized Platt `expit/logit`, zero-DF NumPy live features, `src/forecast/retrain_pipeline.py` | sklearn wrapper in hot path, deep learning on tabular rows, unguarded model overwrites | Delivers `< 1 ms` combined warm 24h inference; enforces ≥24h purge gap, cross-target isolation, PSI drift monitoring & atomic rollback. |
+| **CCTV Computer Vision** | 2-pass horizontal-only TTA, cosine-gated RBF-SVM OOD rejection, soft-feathered Station `904-A JT` corridor exclusion (`src/vision/roi_detector.py`), EMA + hysteresis + electrical PR fusion (`src/vision/soiling_fusion.py`) | Vertical/180° TTA flips, `320×180` downscaling, feeding annotated videos into training | Cuts false `bird_drop` from center roof gap by ~44%, prevents frame jitter, and avoids false wash alarms on light Lahore dust. |
+| **Frontend Energy Flow** | Pure 2.5D architectural vector SVG + central `INV` hub (`house-flow.tsx`, `flow-diagram.tsx`, `flow-inspector.tsx`) with WCAG 1.4.13 hover/focus/tap popovers | Heavy rotatable WebGL/3D scenes or baked raster images | Crisp at any DPR, 0 KB WebGL bloat, `CLS 0.00`, fast `INP`, and auto-surfaces live SS-4 hardware metrics. |
 
 ### Memory & Immutability Law:
 All 1D NumPy arrays stored inside DTOs (`OptimizationHorizonSlice`, `DispatchResultDTO`) MUST be C-contiguous `float64` and write-locked with:
@@ -60,18 +66,22 @@ vec.setflags(write=False)
 
 ---
 
-## 4. Hard Latency Budgets (Enforced via Tests)
+## 4. Hard Latency Budgets & Current Verified Baselines
 
-* **24-hour repository slice retrieval (`get_optimization_slice`):** **< 1.0 ms** (measured: $0.035\text{ ms}$)
-* **24-hour ML feature assembly + inference (`use_forecasts=True`):** **< 10.0 ms** (measured: $2.72\text{ ms}$)
-* **24-hour HiGHS MILP solve (`BESSConfig.station_904a_residential()`):** **< 25.0 ms** (measured: $10.45\text{ ms}$)
-* **FastAPI endpoint round-trip (`/api/window` & `/api/optimize`):** **< 50.0 ms** (measured: $1.29\text{ ms}$ / $13.26\text{ ms}$)
+* **24-hour repository slice retrieval (`get_optimization_slice`):** **< 1.0 ms** (measured: `0.027 ms`)
+* **24-hour ML slice (`use_forecasts=True`, all 3 LightGBM models):** **< 10.0 ms** (measured: `0.707 ms`)
+* **24-hour live forecast (`forecast_day()`, NumPy assembly + 3 models):** **< 10.0 ms** (measured: `0.947 ms`)
+* **24-hour HiGHS MILP solve (`BESSConfig.station_904a_residential()`):** **< 25.0 ms** (measured: `11.06 ms`, `OPTIMAL`)
+* **FastAPI endpoint round-trip (`/api/window` & `/api/optimize`):** **< 50.0 ms** (measured: `1.29 ms` / `13.26 ms`)
+* **Verified Test Baselines:** Backend `.venv/bin/pytest tests/` (`168 passed`), Frontend `tsc --noEmit` exit `0` + Vitest (`28 files, 241 passed`).
 
 ---
 
-## 5. Detailed Git Commit & Push Standards
+## 5. Git Commit, Security & Operational Hygiene Rules
 
-Whenever you commit and push to the remote repository, your commit message MUST be detailed and follow this structure:
+* **Secrets & File Hygiene:** NEVER print, log, or commit database passwords, full `DATABASE_URL`, JWT secrets, Resend keys, or SEMS+ tokens/passwords. NEVER commit `*.har`, `*.db*`, `*.mp4` (e.g. `src/vision/annotated_solar_analysis.mp4`), `.env`, or untracked auto-generated `frontend/AGENTS.md`. Do NOT push commits to remote unless the user explicitly asks.
+* **Jira Workflow (`SS-*`):** Use `jira_workflow` for status transitions **without** a plain-text `comment` argument; post verification summaries as valid Atlassian Document Format (ADF) JSON via `jira_comments` (`action="add"`).
+* **Commit Format:** Whenever you commit and push to the remote repository, your commit message MUST be detailed and follow this structure:
 
 ```text
 <type>(<scope>): <concise imperative summary>

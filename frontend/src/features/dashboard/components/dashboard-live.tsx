@@ -1,10 +1,12 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { PlanChart } from '@/components/charts/plan-chart';
 import { CardHeader } from '@/components/ui/card-header';
 import { CountUp } from '@/components/ui/count-up';
 import { KpiCard, KpiStrip } from '@/components/ui/kpi-card';
+import { PageHeader } from '@/components/ui/page-header';
 import { TodayEnergyCard } from '@/features/energy/components/today-energy-card';
 import { todayFromPlan, todayFromReading } from '@/features/energy/today';
 import { useSampleClock } from '@/providers/sample-clock-provider';
@@ -18,6 +20,7 @@ import { useInverterReading } from '../use-inverter-reading';
 import { dashboardSnapshot, dayFacts, forecastNote } from '../view-model';
 import { AttentionList } from './attention-list';
 import { ChartLegend } from './chart-legend';
+import { ClockBadge } from './clock-badge';
 import { EnergyFlowCard } from './energy-flow-card';
 import { PanelVisionCard } from './panel-vision-card';
 
@@ -30,6 +33,9 @@ interface DashboardLiveProps {
   initialReading: InverterReading | null;
   readInverter: () => Promise<InverterReading>;
   inspectFrame?: (dataUrl: string, useTta?: boolean) => Promise<ActionResult<VisionFrameVerdict | null>>;
+  /** When provided, renders PageHeader with a live ClockBadge reacting to inverter offline state. */
+  headerTitle?: string;
+  headerExtra?: ReactNode;
 }
 
 /** Everything on the dashboard that follows the clock and the inverter. */
@@ -39,6 +45,8 @@ export function DashboardLive({
   initialReading,
   readInverter,
   inspectFrame,
+  headerTitle,
+  headerExtra,
 }: DashboardLiveProps) {
   const now = useSampleClock();
   const reading = useInverterReading(initialReading, readInverter);
@@ -53,6 +61,12 @@ export function DashboardLive({
 
   return (
     <>
+      {headerTitle && (
+        <PageHeader title={headerTitle}>
+          <ClockBadge sample={plan.isSample} offline={offline} />
+          {headerExtra}
+        </PageHeader>
+      )}
       <KpiStrip>
         <KpiCard
           label="Saved today"

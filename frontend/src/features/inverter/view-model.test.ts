@@ -134,10 +134,34 @@ describe('inverterHttp blackout and serial mismatch handling', () => {
       const result = await inverterHttp.getLive();
       expect(result.status).toBe('offline');
       if (result.status === 'offline') {
+        expect(result.message).toContain('GoodWe SEMS+');
         expect(result.message).toContain('serial number');
+        expect(result.message).not.toMatch(/IP address|same network/i);
       }
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it('uses cloud-only GoodWe SEMS+ copy for 503 and 404 errors', async () => {
+    const spy503 = vi.spyOn(httpClient, 'apiGet').mockRejectedValueOnce(new ApiError(503, 'offline'));
+    const res503 = await inverterHttp.getLive();
+    spy503.mockRestore();
+    expect(res503.status).toBe('offline');
+    if (res503.status === 'offline') {
+      expect(res503.message).toContain('GoodWe SEMS+');
+      expect(res503.message).not.toMatch(/IP address|same network/i);
+    }
+
+    const spy404 = vi
+      .spyOn(httpClient, 'apiGet')
+      .mockRejectedValueOnce(new ApiError(404, 'inverter_not_configured'));
+    const res404 = await inverterHttp.getLive();
+    spy404.mockRestore();
+    expect(res404.status).toBe('offline');
+    if (res404.status === 'offline') {
+      expect(res404.message).toContain('GoodWe SEMS+');
+      expect(res404.message).not.toMatch(/IP address|same network/i);
     }
   });
 });

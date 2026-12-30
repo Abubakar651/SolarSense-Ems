@@ -51,10 +51,19 @@
   text-decoration: none;
   color: var(--text);
   padding: 0 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  min-height: 44px;
+}
+.brand > svg,
+.brand .mark {
+  flex: none;
 }
 .wm {
   font-weight: 700;
   letter-spacing: -0.035em;
+  white-space: nowrap;
+  overflow: hidden;
 }
 .wm span {
   font-weight: 500;
@@ -62,9 +71,6 @@
 }
 .auth-brand .wm span {
   color: #fff;
-}
-.brand {
-  min-height: 44px;
 }
 .brand:hover {
   color: var(--text);
@@ -92,6 +98,7 @@
   align-items: center;
   gap: 12px;
   padding: 0 12px;
+  height: 40px;
   min-height: 40px;
   border-radius: var(--r-sm);
   color: var(--muted);
@@ -99,7 +106,21 @@
   font-weight: 500;
   font-size: 0.9375rem;
   position: relative;
-  transition: all var(--ease);
+  white-space: nowrap;
+  overflow: hidden;
+  transition:
+    background-color var(--ease),
+    color var(--ease),
+    transform var(--ease);
+}
+.nav a > svg,
+.nav a .i {
+  flex: none;
+}
+.nav a span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .nav a:hover {
   background: var(--subtle);
@@ -112,14 +133,23 @@
   background: var(--tint);
   color: var(--primary);
 }
+.nav a[data-pending='true'] {
+  background: var(--subtle);
+  opacity: 0.92;
+}
 .nav .count {
   margin-left: auto;
+  flex: none;
 }
 .nav-sep {
   font-size: 0.75rem;
   color: var(--faint);
   font-weight: 500;
   padding: 16px 12px 6px;
+  height: 36px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
 }
 .main-col {
   min-width: 0;
@@ -270,4 +300,45 @@ h1[tabindex='-1']:focus {
   border: 0;
   border-top: 1px solid var(--line);
   margin: 6px 0;
+}
+
+/* ---------- Route loading skeleton ---------- */
+.route-loading {
+  display: grid;
+  gap: var(--sp-4);
+}
+.skel {
+  border-radius: var(--r);
+  background: linear-gradient(
+    90deg,
+    var(--well) 0%,
+    var(--subtle) 50%,
+    var(--well) 100%
+  );
+  background-size: 200% 100%;
+  animation: skel-shimmer 1.2s ease-in-out infinite;
+}
+.skel-title {
+  width: min(260px, 60%);
+  height: 32px;
+  border-radius: var(--r-sm);
+}
+.skel-kpi {
+  height: 112px;
+}
+.skel-plate {
+  height: 340px;
+}
+@keyframes skel-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skel {
+    animation: none;
+  }
 }

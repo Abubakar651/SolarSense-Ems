@@ -4,11 +4,11 @@ import type { InverterLiveDto } from '../../http/dto';
 import type { InverterRepository } from './inverter.repository';
 
 const OFFLINE_MESSAGE =
-  'SolarSense can’t reach your inverter right now. It may be offline, or not on the same network as the server.';
+  'SolarSense can’t reach your inverter through GoodWe SEMS+ right now. It may be offline or experiencing a cloud delay.';
 const NOT_CONFIGURED_MESSAGE =
-  'No inverter is connected yet. Add your inverter’s IP address in Settings, under Site & hardware.';
+  'No inverter is linked to GoodWe SEMS+ yet. Check your inverter serial number in Settings, under Site & hardware.';
 const SERIAL_MISMATCH_MESSAGE =
-  'The inverter at this IP address has a different serial number than the one saved in Settings. Update Site & hardware to match.';
+  'The inverter returned by GoodWe SEMS+ has a different serial number than the one saved in Settings. Update Site & hardware to match.';
 
 /** The live reader sends 0 for a sensor it could not read; for these values 0 is never a real reading. */
 const sensor = (value: number): Reading => (value === 0 ? null : value);

@@ -59,7 +59,12 @@ export const PlanChartStatic = memo(function PlanChartStatic({
         height={batteryBottom - m.t}
         fill="var(--tint)"
       />
-      <text x={hourEdge(peakStartHour + 2)} y={m.t + 12} textAnchor="middle" className="em pri">
+      <text
+        x={hourEdge((peakStartHour + peakEndHour) / 2)}
+        y={m.t + 12}
+        textAnchor="middle"
+        className="em pri"
+      >
         Peak
       </text>
       {[...layout.solarTicks].map((v) => (

@@ -1,6 +1,4 @@
 import type { Metadata } from 'next';
-import { PageHeader } from '@/components/ui/page-header';
-import { ClockBadge } from '@/features/dashboard/components/clock-badge';
 import { attentionItems } from '@/features/dashboard/attention';
 import { readInverterAction, inspectVideoFrameAction } from '@/features/dashboard/actions';
 import { DashboardLive } from '@/features/dashboard/components/dashboard-live';
@@ -30,21 +28,21 @@ export default async function DashboardPage() {
 
   return (
     <section data-route="dashboard">
-      <PageHeader title={title}>
-        <ClockBadge sample={plan.isSample} />
-        {!ready && (
-          <CollectingBadge
-            result={{ status: planResult.status, loggedDays: 0 }}
-            unavailableMessage={PLAN_UNAVAILABLE_MESSAGE}
-          />
-        )}
-      </PageHeader>
       <DashboardLive
         plan={plan}
         attention={attentionItems(plan, soiling, outageData)}
         initialReading={initialReading}
         readInverter={readInverterAction}
         inspectFrame={inspectVideoFrameAction}
+        headerTitle={title}
+        headerExtra={
+          !ready ? (
+            <CollectingBadge
+              result={{ status: planResult.status, loggedDays: 0 }}
+              unavailableMessage={PLAN_UNAVAILABLE_MESSAGE}
+            />
+          ) : null
+        }
       />
     </section>
   );

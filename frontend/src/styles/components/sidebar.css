@@ -35,6 +35,11 @@
   background: var(--ov);
   color: #fff;
 }
+.sidebar .nav a[data-pending='true'] {
+  background: var(--ov-lo);
+  color: #fff;
+  opacity: 0.92;
+}
 .sidebar .nav a:focus-visible,
 .sidebar .brand:focus-visible {
   outline: none;

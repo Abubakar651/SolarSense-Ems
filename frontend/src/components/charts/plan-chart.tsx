@@ -40,6 +40,8 @@ export function PlanChart({ id, readoutId, series, now, height }: PlanChartProps
   const nowX = layout.nowX(now.hour, now.minute);
   const peakX = layout.x(solar.indexOf(Math.max(...solar)));
   const showPeakLabel = Math.abs(peakX - nowX) > 56;
+  const peakBandCenterX = layout.hourEdge((series.peakStartHour + series.peakEndHour) / 2);
+  const nowOverlapsPeakBand = Math.abs(nowX - peakBandCenterX) < 56;
   const nowLabelOnLeft = nowX > width - 60 || width < 480;
 
   const show = (index: number) => {
@@ -112,7 +114,7 @@ export function PlanChart({ id, readoutId, series, now, height }: PlanChartProps
               />
               <text
                 x={nowX}
-                y={layout.m.t + 12}
+                y={nowOverlapsPeakBand ? layout.m.t + 26 : layout.m.t + 12}
                 dx={nowLabelOnLeft ? -5 : 5}
                 textAnchor={nowLabelOnLeft ? 'end' : 'start'}
                 className="em"

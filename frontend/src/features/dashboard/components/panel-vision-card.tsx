@@ -49,11 +49,16 @@ function captureVideoFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement): 
  * (`POST /api/vision/inspect`), displaying real defect probabilities and cleaning economics on /dashboard.
  */
 export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: PanelVisionCardProps) {
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
+  const isInViewRef = useRef(false);
+  const userPausedRef = useRef(false);
+  const programmaticPauseRef = useRef(false);
 
+  const [isInView, setIsInView] = useState(false);
   const [autoScan, setAutoScan] = useState(true);
   const [useTta, setUseTta] = useState(true);
   const [isInspecting, setIsInspecting] = useState(false);
@@ -64,6 +69,30 @@ export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: 
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      isInViewRef.current = true;
+      setIsInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const visible = entry.isIntersecting;
+        isInViewRef.current = visible;
+        setIsInView(visible);
+      },
+      { threshold: 0.05 },
+    );
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
     };
   }, []);
 
@@ -110,34 +139,51 @@ export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: 
 
   useEffect(() => {
     const video = videoRef.current;
-    if (video && video.readyState >= 2) {
+    if (!video) return;
+    if (!isInView) {
+      if (!video.paused) {
+        programmaticPauseRef.current = true;
+        video.pause();
+      }
+      return;
+    }
+    if (video.paused && !userPausedRef.current) {
+      const playPromise = video.play?.();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {});
+      }
+    }
+    if (video.readyState >= 2 && !inFlightRef.current) {
       void runInspection();
     }
-  }, [runInspection]);
+  }, [isInView, runInspection]);
 
   useEffect(() => {
-    if (!autoScan) return;
+    if (!autoScan || !isInView) return;
     const timer = window.setInterval(() => {
+      if (!isInViewRef.current) return;
       const video = videoRef.current;
       if (!video || video.paused || video.ended) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void runInspection();
     }, AUTO_SCAN_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [autoScan, runInspection]);
+  }, [autoScan, isInView, runInspection]);
 
   const verdict = 'verdict' in scan ? scan.verdict : null;
+  const liveActive = autoScan && isInView;
+  const statusLabel = !autoScan ? 'Manual scan' : isInView ? 'Live ML active' : 'Paused offscreen';
 
   return (
-    <div className="card" data-testid="panel-vision-card">
+    <div ref={cardRef} className="card cctv-card" data-testid="panel-vision-card">
       <CardHeader
         title="Rooftop CCTV vision"
         subtitle="EfficientNet-B2 live optical defect inspection on Station LHR-RES-01"
         action={
           <div className="row">
-            <span className={`badge ${autoScan ? 'b-ok' : 'b-neutral'}`}>
-              {autoScan && <span className="dot live" />}
-              {autoScan ? 'Live ML active' : 'Manual scan'}
+            <span className={`badge ${liveActive ? 'b-ok' : 'b-neutral'}`}>
+              {liveActive && <span className="dot live" />}
+              {statusLabel}
             </span>
             <Link className="btn btn-ghost btn-sm" href="/panels">
               Panel health
@@ -153,14 +199,25 @@ export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: 
               ref={videoRef}
               className="cctv-video"
               src={videoSrc}
-              autoPlay
+              preload="metadata"
               loop
               muted
               playsInline
               controls
               aria-label="Rooftop solar panel CCTV feed"
+              onPlay={() => {
+                userPausedRef.current = false;
+                programmaticPauseRef.current = false;
+              }}
+              onPause={() => {
+                if (programmaticPauseRef.current) {
+                  programmaticPauseRef.current = false;
+                  return;
+                }
+                userPausedRef.current = true;
+              }}
               onLoadedData={() => {
-                if (!verdict && !inFlightRef.current) void runInspection();
+                if (isInViewRef.current && !verdict && !inFlightRef.current) void runInspection();
               }}
             />
             <div className="cctv-hud">

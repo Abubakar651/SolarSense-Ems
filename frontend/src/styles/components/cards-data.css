@@ -356,6 +356,15 @@ details.alt summary {
 }
 
 /* ---------- Rooftop CCTV Vision Card ---------- */
+.cctv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 420px;
+}
+@supports not (content-visibility: auto) {
+  .cctv-card {
+    contain: layout style paint;
+  }
+}
 .cctv-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);

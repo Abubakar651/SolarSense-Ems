@@ -58,7 +58,20 @@ from src.api.telemetry_logger import (
     run_inverter_logger,
 )
 from src.api.user_site import MySite, UserSite
+from src.api.insights import DatasetUnavailable
+from src.api.site_soiling import SoilingCollectingError
 from src.forecast.retrain_pipeline import load_latest_retrain_report, run_ml_retrain_scheduler
+from src.vision.roi_detector import (
+    STATION_904A_EXCLUSION_POLYGONS,
+    STATION_904A_LOCKED_ROI,
+    STATION_904A_PANEL_POLYGONS,
+)
+from src.vision.soiling_fusion import (
+    ElectricalPRContext,
+    StreamTemporalSmoother,
+    fuse_visual_and_electrical,
+    pr_loss_pct_from_curve,
+)
 from src.api.routers import account as account_router
 from src.api.routers import alerts as alerts_router
 from src.api.routers import auth as auth_router
@@ -163,6 +176,7 @@ async def lifespan(app: FastAPI):
     app.state.soiling_map = _load_soiling_lookup(SOILING_CSV_PATH)
     app.state.vision_monitor = None
     app.state.vision_lock = threading.Lock()
+    app.state.vision_smoother = StreamTemporalSmoother(alpha=0.25, hysteresis_margin=0.06)
     cloud_cfg = SETTINGS.sems_cloud_config()
     app.state.sems_cloud_reader = GoodWeCloudReader(cloud_cfg) if cloud_cfg is not None else None
 
@@ -822,13 +836,32 @@ async def inspect_panel_image(request: VisionInspectRequest, site: MySite):
             detail="Either sample_path or base64_image must be provided.",
         )
 
+    smoother: StreamTemporalSmoother = getattr(app.state, "vision_smoother", None)
+    if smoother is None:
+        smoother = StreamTemporalSmoother(alpha=0.25, hysteresis_margin=0.06)
+        app.state.vision_smoother = smoother
+
+    if request.stream_id and request.reset_stream:
+        smoother.reset(request.stream_id)
+
+    excl_polys = STATION_904A_EXCLUSION_POLYGONS if (request.use_station_mask and site.is_station) else None
+    panel_polys = STATION_904A_PANEL_POLYGONS if (request.use_station_mask and site.is_station) else None
+
+    effective_roi = request.roi_box
+    if effective_roi is None and request.use_station_mask and site.is_station:
+        effective_roi = STATION_904A_LOCKED_ROI
+    elif effective_roi is None and request.stream_id:
+        effective_roi = smoother.get_locked_roi(request.stream_id)
+
     def _run_inference():
         monitor = _get_vision_monitor(app.state)
         return monitor.predict_pil_image(
             pil_img,
             use_tta=request.use_tta,
             auto_roi=request.auto_roi,
-            roi_box=request.roi_box,
+            roi_box=effective_roi,
+            exclusion_polygons=excl_polys,
+            panel_polygons=panel_polys,
         )
 
     try:
@@ -837,64 +870,99 @@ async def inspect_panel_image(request: VisionInspectRequest, site: MySite):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     is_ood = bool(diag.get("is_ood", False))
+    raw_probs = {k: float(v) for k, v in diag["all_probabilities"].items()}
+    if request.stream_id:
+        smoothed = smoother.update(
+            request.stream_id,
+            raw_probs,
+            is_ood=is_ood,
+            roi_box=diag.get("roi_box"),
+            roi_applied=bool(diag.get("roi_applied", False)),
+        )
+        cond = smoothed.condition
+        confidence = smoothed.confidence
+        probs_out = smoothed.probabilities
+        ema_frames = smoothed.frames_smoothed
+    else:
+        cond = str(diag["condition"])
+        confidence = float(diag["confidence"])
+        probs_out = raw_probs
+        ema_frames = 1
+
+    # Layer 3: Fetch electrical PR context gracefully (never fail vision endpoint on weather/DB timeout)
+    pr_context = ElectricalPRContext(electrical_loss_pct=None, source="unavailable")
+    soiling_svc: Optional[SiteSoilingService] = getattr(app.state, "site_soiling", None)
+    if soiling_svc is not None and not is_ood:
+        try:
+            site_soil, _wx = await asyncio.wait_for(
+                soiling_svc.soiling(site, utc_now()),
+                timeout=1.5,
+            )
+            loss_pct = pr_loss_pct_from_curve(site_soil.model_pr)
+            pr_context = ElectricalPRContext(
+                electrical_loss_pct=loss_pct,
+                daily_loss_kwh=site_soil.daily_loss_kwh,
+                source="live" if site_soil.source == "live" else "recorded",
+                days_since_clean=site_soil.logged_days_since_clean,
+            )
+        except (SoilingCollectingError, WeatherUnavailable, DatasetUnavailable, asyncio.TimeoutError):
+            pr_context = ElectricalPRContext(electrical_loss_pct=None, source="unavailable")
+        except Exception:
+            pr_context = ElectricalPRContext(electrical_loss_pct=None, source="unavailable")
+
     calc: SolarPlantLossCalculator = app.state.loss_calculator
     nominal_clear_sky_kwh = STATION_CLEAR_SKY_KWH * site.sizes.pv_kwp / RESIDENTIAL_ARRAY_KWP
-    est_derate = 0.0 if is_ood else float(diag["estimated_derate_pr"])
-    est_daily_kwh_lost = round(nominal_clear_sky_kwh * est_derate, 2)
     dry_days, forecast_rain = await _dry_days(request.days_until_rain)
+    dry_spell = f"{dry_days} dry days forecast" if forecast_rain else f"an assumed {dry_days} dry days (no rain forecast)"
+
+    # Preliminary fusion to determine calibrated derate before ROI economics
+    pre_fused = fuse_visual_and_electrical(
+        cond,
+        probs_out,
+        is_ood=is_ood,
+        pr_context=pr_context,
+    )
+    est_derate = 0.0 if is_ood else float(pre_fused.effective_derate_pr)
+    est_daily_kwh_lost = round(nominal_clear_sky_kwh * est_derate, 2)
     roi = calc.evaluate_daily_cleaning_decision(
         daily_kwh_lost=est_daily_kwh_lost,
         days_until_rain=dry_days,
         tariff_rate_override_pkr_per_kwh=await run_in_threadpool(_lost_kwh_value, site),
     )
-    dry_spell = f"{dry_days} dry days forecast" if forecast_rain else f"an assumed {dry_days} dry days (no rain forecast)"
-
-    cond = str(diag["condition"])
-    action_map = {
-        "clean": "No action required — array optical transmittance is nominal (0% derate).",
-        "dusty": (
-            f"{roi['decision']} — uniform dust layer causing ~{est_derate * 100:.0f}% optical derate "
-            f"(PKR {roi['projected_loss_before_rain_pkr']:,.0f} projected loss over {dry_spell} "
-            f"vs. a typical PKR {roi['wash_cost_pkr']:,.0f} wash)."
-        ),
-        "bird_drop": (
-            "IMMEDIATE SPOT WASH REQUIRED — localized biological shading (~12% derate) risks bypass diode "
-            "conduction and cell hot-spotting."
-        ),
-        "electrical_damage": (
-            "DISPATCH ELECTRICAL TECHNICIAN — junction box / bypass diode thermal anomaly (~25% derate); "
-            "inspect string Voc/Isc and connectors."
-        ),
-        "physical_damage": (
-            "EMERGENCY STRING ISOLATION & MODULE REPLACEMENT — tempered glass fracture (~35% derate); "
-            "insulation fault hazard during precipitation."
-        ),
-    }
-
-    recommended_action = (
-        "Low confidence / out-of-distribution frame — verify rooftop camera framing and panel visibility before acting."
-        if is_ood
-        else action_map.get(cond, roi["decision"])
+    fused = fuse_visual_and_electrical(
+        cond,
+        probs_out,
+        is_ood=is_ood,
+        pr_context=pr_context,
+        projected_loss_pkr=roi["projected_loss_before_rain_pkr"],
+        wash_cost_pkr=roi["wash_cost_pkr"],
+        dry_spell_text=dry_spell,
     )
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return VisionInspectResponse(
         condition=cond,
-        confidence=float(diag["confidence"]),
-        severity=str(diag["severity"]),
-        requires_cleaning=bool(diag["requires_cleaning"]),
+        confidence=confidence,
+        severity=fused.severity,
+        requires_cleaning=fused.requires_cleaning,
         estimated_derate_pr=est_derate,
-        all_probabilities={k: float(v) for k, v in diag["all_probabilities"].items()},
+        all_probabilities=probs_out,
         estimated_daily_kwh_lost=est_daily_kwh_lost,
         estimated_daily_pkr_lost=roi["daily_revenue_lost_pkr"],
         projected_loss_before_rain_pkr=roi["projected_loss_before_rain_pkr"],
         wash_cost_pkr=roi["wash_cost_pkr"],
-        recommended_action=recommended_action,
+        recommended_action=fused.recommended_action,
         inference_time_ms=round(elapsed_ms, 2),
         is_ood=is_ood,
         ood_cosine=diag.get("ood_cosine"),
         entropy=float(diag.get("entropy", 0.0)),
         roi_applied=bool(diag.get("roi_applied", False)),
+        soiling_tier=fused.soiling_tier,
+        tier_label=fused.tier_label,
+        fusion_mode=fused.fusion_mode,
+        electrical_pr_loss_pct=fused.electrical_pr_loss_pct,
+        ema_frames=ema_frames,
+        mask_applied=bool(diag.get("mask_applied", False)),
     )
 
 

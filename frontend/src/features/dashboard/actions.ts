@@ -24,6 +24,18 @@ export interface VisionFrameVerdict {
   oodCosine?: number | null;
   entropy?: number;
   roiApplied?: boolean;
+  soilingTier?: string;
+  tierLabel?: string;
+  fusionMode?: string;
+  electricalPrLossPct?: number | null;
+  emaFrames?: number;
+  maskApplied?: boolean;
+}
+
+export interface InspectFrameOptions {
+  streamId?: string;
+  useStationMask?: boolean;
+  resetStream?: boolean;
 }
 
 interface InspectFrameDto {
@@ -43,6 +55,12 @@ interface InspectFrameDto {
   ood_cosine?: number | null;
   entropy?: number;
   roi_applied?: boolean;
+  soiling_tier?: string;
+  tier_label?: string;
+  fusion_mode?: string;
+  electrical_pr_loss_pct?: number | null;
+  ema_frames?: number;
+  mask_applied?: boolean;
 }
 
 const MAX_DATA_URL_CHARS = 11_000_000;
@@ -64,6 +82,7 @@ export async function readInverterAction(): Promise<InverterReading> {
 export async function inspectVideoFrameAction(
   dataUrl: unknown,
   useTta = true,
+  options?: InspectFrameOptions,
 ): Promise<ActionResult<VisionFrameVerdict | null>> {
   if (usingMocks()) return ok(null);
   const image = text(dataUrl, MAX_DATA_URL_CHARS);
@@ -71,7 +90,13 @@ export async function inspectVideoFrameAction(
   const result = await attempt(() =>
     apiFetch<InspectFrameDto>('/api/vision/inspect', {
       method: 'POST',
-      body: { base64_image: image, use_tta: Boolean(useTta) },
+      body: {
+        base64_image: image,
+        use_tta: Boolean(useTta),
+        stream_id: options?.streamId ?? 'station-904a-cctv',
+        use_station_mask: options?.useStationMask ?? true,
+        reset_stream: Boolean(options?.resetStream ?? false),
+      },
       timeoutMs: VISION_TIMEOUT_MS,
     }),
   );
@@ -96,5 +121,11 @@ export async function inspectVideoFrameAction(
     oodCosine: dto.ood_cosine ?? null,
     entropy: dto.entropy ?? 0,
     roiApplied: dto.roi_applied ?? false,
+    soilingTier: dto.soiling_tier,
+    tierLabel: dto.tier_label,
+    fusionMode: dto.fusion_mode,
+    electricalPrLossPct: dto.electrical_pr_loss_pct ?? null,
+    emaFrames: dto.ema_frames ?? 1,
+    maskApplied: dto.mask_applied ?? false,
   });
 }

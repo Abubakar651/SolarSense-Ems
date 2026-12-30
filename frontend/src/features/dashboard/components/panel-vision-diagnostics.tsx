@@ -19,7 +19,11 @@ export type ScanState =
   | { status: 'demo' }
   | { status: 'error'; message: string; verdict: VisionFrameVerdict | null };
 
-export function conditionTone(condition: string): 'ok' | 'warn' | 'bad' {
+export function conditionTone(severity?: string, condition?: string): 'ok' | 'warn' | 'bad' | 'info' {
+  if (severity === 'NONE') return 'ok';
+  if (severity === 'LOW') return 'info';
+  if (severity === 'MEDIUM') return 'warn';
+  if (severity === 'HIGH' || severity === 'CRITICAL' || severity === 'EMERGENCY') return 'bad';
   if (condition === 'clean') return 'ok';
   if (condition === 'dusty') return 'warn';
   return 'bad';
@@ -31,7 +35,7 @@ interface PanelVisionDiagnosticsProps {
   useTta: boolean;
 }
 
-/** Displays EfficientNet-B2 5-class probabilities, severity, and daily loss metrics for one CCTV frame. */
+/** Displays stabilized EMA probabilities, calibrated soiling tier, electrical PR fusion, and daily loss metrics. */
 export function PanelVisionDiagnostics({ scan, frameTime, useTta }: PanelVisionDiagnosticsProps) {
   const verdict = 'verdict' in scan ? scan.verdict : null;
   const sortedProbs = verdict
@@ -39,6 +43,24 @@ export function PanelVisionDiagnostics({ scan, frameTime, useTta }: PanelVisionD
         (a, b) => (verdict.allProbabilities[b] ?? 0) - (verdict.allProbabilities[a] ?? 0),
       )
     : [];
+
+  const metaParts = verdict
+    ? [
+        `Frame ${frameTime}`,
+        useTta ? '2-pass TTA' : 'Single pass',
+        verdict.maskApplied ? 'Masked' : verdict.roiApplied ? 'ROI' : null,
+        verdict.emaFrames && verdict.emaFrames > 1 ? `EMA ×${verdict.emaFrames}` : null,
+        `${verdict.inferenceTimeMs.toFixed(0)} ms`,
+      ].filter(Boolean)
+    : [];
+
+  const headline = verdict
+    ? verdict.isOod
+      ? 'Uncertain / OOD frame'
+      : verdict.tierLabel
+        ? verdict.tierLabel
+        : `${CONDITION_LABELS[verdict.condition] ?? verdict.condition} (${(verdict.confidence * 100).toFixed(1)}%)`
+    : '';
 
   return (
     <div className="cctv-diag" aria-live="polite">
@@ -68,16 +90,24 @@ export function PanelVisionDiagnostics({ scan, frameTime, useTta }: PanelVisionD
           <div className="cctv-verdict">
             <div className="cctv-verdict-top">
               <div>
-                <div className="xs muted">{`Frame ${frameTime} · ${useTta ? '2-pass TTA' : 'Single pass'}${verdict.roiApplied ? ' · ROI' : ''} · ${verdict.inferenceTimeMs.toFixed(0)} ms`}</div>
+                <div className="xs muted">{metaParts.join(' · ')}</div>
                 <div style={{ fontSize: '1.125rem', fontWeight: 600, marginTop: 2 }}>
-                  {verdict.isOod
-                    ? 'Uncertain / OOD frame'
-                    : `${CONDITION_LABELS[verdict.condition] ?? verdict.condition} (${(verdict.confidence * 100).toFixed(1)}%)`}
+                  {headline}
                 </div>
               </div>
-              <span className={`badge b-${verdict.isOod ? 'warn' : conditionTone(verdict.condition)}`}>
+              <span className={`badge b-${verdict.isOod ? 'warn' : conditionTone(verdict.severity, verdict.condition)}`}>
                 {verdict.isOod ? 'Needs review' : `Severity: ${verdict.severity}`}
               </span>
+            </div>
+            <div className="cctv-fusion-row">
+              {verdict.fusionMode === 'visual_plus_pr' && verdict.electricalPrLossPct != null ? (
+                <span className="badge b-info">{`Electrical PR: -${verdict.electricalPrLossPct.toFixed(1)}%`}</span>
+              ) : (
+                <span className="badge b-neutral">Visual-only</span>
+              )}
+              {verdict.maskApplied && (
+                <span className="badge b-neutral">Corridor masked</span>
+              )}
             </div>
             <p className="small muted" style={{ marginTop: 8 }}>
               {verdict.recommendedAction}

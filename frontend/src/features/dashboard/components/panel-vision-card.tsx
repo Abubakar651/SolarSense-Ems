@@ -17,6 +17,14 @@ const DEFAULT_VIDEO_SRC = '/media/station-panels-cctv.mp4';
 const AUTO_SCAN_INTERVAL_MS = 3000;
 const CAPTURE_WIDTH_PX = 848;
 
+// Station LHR-RES-01 (904-A JT) rooftop polygon overlay in % (viewBox 0 0 100 100)
+const PANEL_ZONE_POLYGONS = [
+  { id: 'left-wing', label: 'Left wing', points: '16,45 43,45 29,96 1,84' },
+  { id: 'right-wing', label: 'Right wing', points: '62,45 87,45 99,84 74,96' },
+  { id: 'upper-rows', label: 'Upper rows', points: '28,25 70,25 82,45 19,45' },
+] as const;
+const EXCLUSION_ZONE_POINTS = '42,46 63,46 74,99 29,99';
+
 interface PanelVisionCardProps {
   inspectFrame: (dataUrl: string, useTta?: boolean) => Promise<ActionResult<VisionFrameVerdict | null>>;
   videoSrc?: string;
@@ -61,6 +69,7 @@ export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: 
   const [isInView, setIsInView] = useState(false);
   const [autoScan, setAutoScan] = useState(true);
   const [useTta, setUseTta] = useState(true);
+  const [showZones, setShowZones] = useState(true);
   const [isInspecting, setIsInspecting] = useState(false);
   const [frameTime, setFrameTime] = useState('00:00');
   const [scan, setScan] = useState<ScanState>({ status: 'scanning', verdict: null });
@@ -220,13 +229,31 @@ export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: 
                 if (isInViewRef.current && !verdict && !inFlightRef.current) void runInspection();
               }}
             />
+            {showZones && (
+              <svg
+                className="cctv-zones-overlay"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+                data-testid="cctv-zones-overlay"
+              >
+                {PANEL_ZONE_POLYGONS.map((zone) => (
+                  <polygon
+                    key={zone.id}
+                    points={zone.points}
+                    className={`cctv-zone-panel tone-${verdict?.isOod ? 'warn' : conditionTone(verdict?.severity, verdict?.condition)}`}
+                  />
+                ))}
+                <polygon points={EXCLUSION_ZONE_POINTS} className="cctv-zone-excl" />
+              </svg>
+            )}
             <div className="cctv-hud">
               <span className="cctv-cam">{`CCTV-01 · 904-A JT · ${frameTime}`}</span>
               {verdict ? (
-                <span className={`badge b-${verdict.isOod ? 'warn' : conditionTone(verdict.condition)}`}>
+                <span className={`badge b-${verdict.isOod ? 'warn' : conditionTone(verdict.severity, verdict.condition)}`}>
                   {verdict.isOod
                     ? `Uncertain frame · ${verdict.inferenceTimeMs.toFixed(0)} ms`
-                    : `${CONDITION_LABELS[verdict.condition] ?? verdict.condition} · ${(verdict.confidence * 100).toFixed(1)}% · ${verdict.inferenceTimeMs.toFixed(0)} ms`}
+                    : `${verdict.tierLabel ?? CONDITION_LABELS[verdict.condition] ?? verdict.condition} · ${verdict.inferenceTimeMs.toFixed(0)} ms`}
                 </span>
               ) : scan.status === 'demo' ? (
                 <span className="badge b-neutral">Sample demo</span>
@@ -261,6 +288,14 @@ export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: 
               onClick={() => setUseTta((v) => !v)}
             >
               {useTta ? '2-pass TTA: On' : 'Fast pass'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-pressed={showZones}
+              onClick={() => setShowZones((v) => !v)}
+            >
+              {showZones ? 'Zones: On' : 'Zones: Off'}
             </button>
           </div>
         </div>

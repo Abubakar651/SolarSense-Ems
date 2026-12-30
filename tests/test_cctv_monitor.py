@@ -169,3 +169,121 @@ def test_station_cctv_video_detects_dusty_not_clean(monitor):
         cap.release()
     assert sampled == 5
     assert dusty_hits >= 4, f"Expected >=4/5 dusty frames on station CCTV, got {dusty_hits}/{sampled}"
+
+
+def test_layer1_temporal_smoother_ema_hysteresis_and_roi_lock():
+    from src.vision.soiling_fusion import StreamTemporalSmoother
+
+    sm = StreamTemporalSmoother(alpha=0.25, hysteresis_margin=0.06)
+    s1 = sm.update(
+        "cam-1",
+        {"clean": 0.25, "dusty": 0.65, "bird_drop": 0.05, "electrical_damage": 0.03, "physical_damage": 0.02},
+        roi_box=(0.0, 0.16, 1.0, 1.0),
+        roi_applied=True,
+    )
+    assert s1.condition == "dusty"
+    assert s1.frames_smoothed == 1
+    assert s1.locked_roi_box == (0.0, 0.16, 1.0, 1.0)
+
+    # Single noisy frame flipping slightly toward clean must NOT flip verdict due to EMA + hysteresis
+    s2 = sm.update(
+        "cam-1",
+        {"clean": 0.55, "dusty": 0.35, "bird_drop": 0.05, "electrical_damage": 0.03, "physical_damage": 0.02},
+        roi_box=(0.0, 0.30, 1.0, 1.0),
+        roi_applied=True,
+    )
+    assert s2.condition == "dusty"
+    assert s2.frames_smoothed == 2
+    assert s2.locked_roi_box == (0.0, 0.16, 1.0, 1.0)  # Locked ROI never drifts
+    assert 0.50 < s2.probabilities["dusty"] < 0.65
+
+
+def test_layer2_corridor_exclusion_reduces_false_bird_drop_on_station_cctv(monitor):
+    from src.vision.roi_detector import (
+        STATION_904A_EXCLUSION_POLYGONS,
+        STATION_904A_LOCKED_ROI,
+        STATION_904A_PANEL_POLYGONS,
+    )
+
+    video_path = Path("frontend/public/media/station-panels-cctv.mp4")
+    if not video_path.exists():
+        pytest.skip("Station CCTV demo video not found")
+    cap = cv2.VideoCapture(str(video_path))
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    bird_base, bird_masked, ood_masked = [], [], 0
+    try:
+        for fi in np.linspace(0, total - 1, 6, dtype=int):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(fi))
+            ok, frame = cap.read()
+            if not ok:
+                continue
+            pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            base = monitor.predict_pil_image(pil, use_tta=True, auto_roi=True)
+            masked = monitor.predict_pil_image(
+                pil,
+                use_tta=True,
+                roi_box=STATION_904A_LOCKED_ROI,
+                exclusion_polygons=STATION_904A_EXCLUSION_POLYGONS,
+                panel_polygons=STATION_904A_PANEL_POLYGONS,
+            )
+            assert masked["mask_applied"] is True
+            bird_base.append(base["all_probabilities"]["bird_drop"])
+            bird_masked.append(masked["all_probabilities"]["bird_drop"])
+            ood_masked += int(masked["is_ood"])
+    finally:
+        cap.release()
+
+    assert ood_masked == 0
+    assert float(np.mean(bird_masked)) < float(np.mean(bird_base))
+    assert float(np.mean(bird_masked)) < 0.22
+
+
+def test_layer3_electrical_pr_fusion_tiers_and_safety_overrides():
+    from src.vision.soiling_fusion import ElectricalPRContext, fuse_visual_and_electrical, pr_loss_pct_from_curve
+
+    assert pr_loss_pct_from_curve([0.82, 0.80, 0.795]) == pytest.approx(3.05, abs=0.05)
+
+    # Light dust + healthy electrical PR -> calm LOW tier, NO wash alarm
+    light = fuse_visual_and_electrical(
+        "dusty",
+        {"dusty": 0.50, "clean": 0.30, "bird_drop": 0.18, "electrical_damage": 0.01, "physical_damage": 0.01},
+        pr_context=ElectricalPRContext(electrical_loss_pct=2.5, source="live"),
+    )
+    assert light.soiling_tier == "light_dust"
+    assert light.severity == "LOW"
+    assert light.requires_cleaning is False
+    assert light.fusion_mode == "visual_plus_pr"
+
+    # Sudden dust storm (high electrical PR loss) triggers wash even on moderate visual score
+    storm = fuse_visual_and_electrical(
+        "dusty",
+        {"dusty": 0.48, "clean": 0.42, "bird_drop": 0.08, "electrical_damage": 0.01, "physical_damage": 0.01},
+        pr_context=ElectricalPRContext(electrical_loss_pct=16.0, source="live"),
+    )
+    assert storm.soiling_tier == "heavy_dust"
+    assert storm.severity == "HIGH"
+    assert storm.requires_cleaning is True
+
+    # Localized bird drop / physical damage safety overrides are NEVER suppressed by healthy PR
+    bird = fuse_visual_and_electrical(
+        "bird_drop",
+        {"bird_drop": 0.65, "clean": 0.20, "dusty": 0.13, "electrical_damage": 0.01, "physical_damage": 0.01},
+        pr_context=ElectricalPRContext(electrical_loss_pct=1.0, source="live"),
+    )
+    assert bird.soiling_tier == "spot_soiling"
+    assert bird.severity == "HIGH"
+    assert bird.requires_cleaning is True
+
+    dmg = fuse_visual_and_electrical(
+        "physical_damage",
+        {"physical_damage": 0.60, "clean": 0.25, "dusty": 0.10, "bird_drop": 0.03, "electrical_damage": 0.02},
+        pr_context=ElectricalPRContext(electrical_loss_pct=0.0, source="live"),
+    )
+    assert dmg.soiling_tier == "physical_damage"
+    assert dmg.severity == "EMERGENCY"
+
+    # OOD frame always suppressed
+    ood = fuse_visual_and_electrical("physical_damage", {"physical_damage": 0.9}, is_ood=True)
+    assert ood.soiling_tier == "uncertain"
+    assert ood.severity == "NONE"
+    assert ood.effective_derate_pr == 0.0

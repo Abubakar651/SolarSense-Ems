@@ -28,8 +28,9 @@ from PIL import Image
 from torchvision import transforms
 
 import math
+from collections.abc import Sequence
 from src.vision.dataloader import IMAGE_SIZE, IMAGENET_MEAN, IMAGENET_STD
-from src.vision.roi_detector import NormalizedBox, detect_panel_roi
+from src.vision.roi_detector import NormalizedBox, NormalizedPolygon, detect_panel_roi
 from src.vision.train_classifier import DEFAULT_CHECKPOINT_PATH, build_model
 
 ALERTS_DIR = Path("data/processed/panel_images/cctv_alerts")
@@ -92,16 +93,29 @@ class CCTVPanelMonitor:
         temperature: float = 0.75,
         auto_roi: bool = True,
         roi_box: Optional[NormalizedBox] = None,
+        exclusion_polygons: Optional[Sequence[NormalizedPolygon]] = None,
+        panel_polygons: Optional[Sequence[NormalizedPolygon]] = None,
     ) -> Dict[str, Any]:
         """
-        Classifies a PIL image using optional rooftop ROI cropping, 2-pass horizontal-only TTA
-        (preserving upright sky/roof geometry), temperature-scaled softmax, and OOD rejection.
+        Classifies a PIL image using optional soft-feathered exclusion masking + rooftop ROI
+        cropping, 2-pass horizontal-only TTA (preserving upright sky/roof geometry),
+        temperature-scaled softmax, and OOD rejection.
         """
-        if roi_box is not None or auto_roi:
-            cropped_img, roi_meta = detect_panel_roi(pil_img, roi_box=roi_box)
+        if roi_box is not None or auto_roi or exclusion_polygons:
+            cropped_img, roi_meta = detect_panel_roi(
+                pil_img,
+                roi_box=roi_box,
+                exclusion_polygons=exclusion_polygons,
+                panel_polygons=panel_polygons,
+            )
         else:
             cropped_img = pil_img.convert("RGB")
-            roi_meta = {"roi_applied": False, "roi_mode": "none", "roi_box": (0.0, 0.0, 1.0, 1.0)}
+            roi_meta = {
+                "roi_applied": False,
+                "roi_mode": "none",
+                "roi_box": (0.0, 0.0, 1.0, 1.0),
+                "mask_applied": False,
+            }
 
         tensor = self.transform(cropped_img).unsqueeze(0).to(self.device)
         has_ood = callable(getattr(self.model, "forward_with_ood", None))
@@ -167,6 +181,7 @@ class CCTVPanelMonitor:
             "entropy": round(entropy, 4),
             "roi_applied": bool(roi_meta["roi_applied"]),
             "roi_box": roi_meta["roi_box"],
+            "mask_applied": bool(roi_meta.get("mask_applied", False)),
         }
 
     def process_frame(

@@ -95,6 +95,19 @@ class VisionInspectRequest(BaseModel):
         default=None,
         description="Optional normalized (x1, y1, x2, y2) panel ROI box overriding auto_roi",
     )
+    stream_id: Optional[str] = Field(
+        default=None,
+        max_length=128,
+        description="Optional camera stream ID enabling Layer 1 EMA smoothing, hysteresis & locked ROI",
+    )
+    use_station_mask: bool = Field(
+        default=False,
+        description="Apply Station 904-A JT locked ROI and soft-feathered center corridor exclusion",
+    )
+    reset_stream: bool = Field(
+        default=False,
+        description="Reset temporal smoother state for stream_id before classifying",
+    )
     days_until_rain: int = Field(
         default=7,
         ge=1,
@@ -122,6 +135,12 @@ class VisionInspectResponse(BaseModel):
     ood_cosine: Optional[float] = None
     entropy: float = 0.0
     roi_applied: bool = False
+    soiling_tier: str = "clean"
+    tier_label: str = "Clean"
+    fusion_mode: str = "visual_only"
+    electrical_pr_loss_pct: Optional[float] = None
+    ema_frames: int = 1
+    mask_applied: bool = False
 
 
 class AgentAdvisoryRequest(BaseModel):

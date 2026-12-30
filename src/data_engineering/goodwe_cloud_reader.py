@@ -75,6 +75,98 @@ _GRID_LOSS_CODES = frozenset({"E-G3-0-0"})
 _GRID_LOSS_KEYWORDS = ("grid power outage", "grid loss", "utility loss", "vac failure")
 _DURATION_TOKEN_RE = re.compile(r"(\d+)\s*([dhms])", re.IGNORECASE)
 _DURATION_UNITS_SECONDS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+_BATTERY_SN_TTL_SECONDS = 3600.0
+
+
+def parse_equipment_telemetry_factors(groups: Any) -> dict[str, float]:
+    """Flattens SEMS+ `/equipments/{sn}/telemetry` factor groups into `{code: float}`."""
+    factors: dict[str, float] = {}
+    if not isinstance(groups, list):
+        return factors
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        for factor in group.get("factors") or []:
+            if not isinstance(factor, dict):
+                continue
+            code = str(factor.get("code") or "").strip()
+            raw = factor.get("data")
+            if not code or raw is None or isinstance(raw, bool):
+                continue
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                continue
+            factors[code] = val
+    return factors
+
+
+def extract_battery_sn(related_devices: Any) -> Optional[str]:
+    """Extracts the first connected `BAT_SYS` virtual serial number from `/relatedDevices`."""
+    candidates: list[Any] = []
+    if isinstance(related_devices, list):
+        candidates = related_devices
+    elif isinstance(related_devices, dict):
+        access = related_devices.get("batteryAccess")
+        if isinstance(access, dict) and isinstance(access.get("batteries"), list):
+            candidates = access["batteries"]
+
+    fallback_sn: Optional[str] = None
+    for item in candidates:
+        if not isinstance(item, dict):
+            continue
+        dev_type = str(item.get("type") or item.get("deviceType") or "").strip().upper()
+        sn = str(item.get("sn") or "").strip()
+        if not sn or dev_type != "BAT_SYS":
+            continue
+        if item.get("isConnected", True):
+            return sn
+        if fallback_sn is None:
+            fallback_sn = sn
+    return fallback_sn
+
+
+def _parse_inverter_hardware_metrics(
+    inv_factors: dict[str, float],
+    bat_factors: dict[str, float],
+    *,
+    bat_power_w: float,
+    is_blackout: bool,
+    is_night: bool,
+) -> dict[str, float]:
+    """Maps verified SEMS+ `INVERTER` + `BAT_SYS` factor codes into DTO units & invariants."""
+    pv1_kw = inv_factors.get("MPPT-1:Ppv", inv_factors.get("PV-1:Pstr", 0.0))
+    pv2_kw = inv_factors.get("MPPT-2:Ppv", inv_factors.get("PV-3:Pstr", 0.0))
+    pv1_v = inv_factors.get("MPPT-1:Vpv", inv_factors.get("PV-1:Vstr", 0.0))
+    pv2_v = inv_factors.get("MPPT-2:Vpv", inv_factors.get("PV-3:Vstr", 0.0))
+
+    raw_bat_a = bat_factors.get("a", 0.0)
+    if bat_power_w > 10.0:
+        bat_current_a = abs(raw_bat_a)
+    elif bat_power_w < -10.0:
+        bat_current_a = -abs(raw_bat_a)
+    else:
+        bat_current_a = -raw_bat_a + 0.0
+
+    soh_raw = bat_factors.get("soh")
+    soh_pct = min(100.0, max(0.0, soh_raw)) if soh_raw is not None else 100.0
+
+    return {
+        "pv1_power_w": 0.0 if is_night else round(max(0.0, pv1_kw * 1000.0), 2),
+        "pv2_power_w": 0.0 if is_night else round(max(0.0, pv2_kw * 1000.0), 2),
+        "pv1_voltage_v": 0.0 if is_night else round(max(0.0, pv1_v), 1),
+        "pv2_voltage_v": 0.0 if is_night else round(max(0.0, pv2_v), 1),
+        "grid_voltage_v": 0.0 if is_blackout else round(max(0.0, inv_factors.get("Vac", 0.0)), 1),
+        "grid_frequency_hz": 0.0 if is_blackout else round(max(0.0, inv_factors.get("Fac", 0.0)), 2),
+        "backup_voltage_v": round(max(0.0, inv_factors.get("vBackupPhA", 0.0)), 1),
+        "backup_power_w": round(max(0.0, inv_factors.get("pBackup", 0.0) * 1000.0), 2),
+        "inverter_temp_air_c": round(inv_factors.get("Temperature", 0.0), 1),
+        "inverter_temp_radiator_c": round(inv_factors.get("radiatorTemp", 0.0), 1),
+        "battery_soh_pct": round(soh_pct, 1),
+        "battery_voltage_v": round(max(0.0, bat_factors.get("voltage", 0.0)), 1),
+        "battery_current_a": round(bat_current_a, 2) + 0.0,
+        "battery_temp_c": round(bat_factors.get("batSysTemp", 0.0), 1),
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,6 +384,8 @@ class GoodWeCloudReader:
         self._lock = asyncio.Lock()
         self._cached_dto: Optional[GoodWeLiveTelemetryDTO] = None
         self._cached_at: float = 0.0
+        self._battery_sn: Optional[str] = None
+        self._battery_sn_checked_at: float = 0.0
 
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -338,15 +432,15 @@ class GoodWeCloudReader:
             if self._token_obj is None:
                 await self._login()
 
-    async def _request_json(
+    async def _request_data(
         self,
         method: str,
         path: str,
         *,
         json_body: Optional[dict[str, Any]] = None,
         params: Optional[dict[str, Any]] = None,
-    ) -> dict[str, Any]:
-        """Executes an authenticated SEMS+ JSON request with one automatic re-login retry on expiry."""
+    ) -> Any:
+        """Executes an authenticated SEMS+ JSON request and returns `payload['data']` (dict or list)."""
         await self._ensure_logged_in()
         client = self._get_client()
 
@@ -362,8 +456,7 @@ class GoodWeCloudReader:
             payload = resp.json()
 
             if payload.get("code") == "00000":
-                data = payload.get("data")
-                return data if isinstance(data, dict) else {}
+                return payload.get("data")
 
             if attempt == 0 and _is_auth_expired(payload):
                 async with self._lock:
@@ -376,6 +469,74 @@ class GoodWeCloudReader:
             raise GoodWeCloudError(f"SEMS+ API error ({payload.get('code')}): {desc}")
 
         raise GoodWeCloudError("SEMS+ API request exhausted retries")
+
+    async def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: Optional[dict[str, Any]] = None,
+        params: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Executes an authenticated SEMS+ JSON request returning a dict payload."""
+        data = await self._request_data(method, path, json_body=json_body, params=params)
+        return data if isinstance(data, dict) else {}
+
+    async def fetch_related_devices(self) -> list[dict[str, Any]]:
+        """Fetches devices attached to the inverter (e.g. `BAT_SYS` virtual pack SN)."""
+        sn = self.config.serial_number
+        data = await self._request_data(
+            "GET",
+            f"/sems-plant/api/equipments/{sn}/relatedDevices",
+            params={"sn": sn, "deviceType": "INVERTER", "pwId": self.config.station_id},
+        )
+        return data if isinstance(data, list) else []
+
+    async def fetch_equipment_telemetry(
+        self,
+        *,
+        device_sn: Optional[str] = None,
+        device_type: str = "INVERTER",
+    ) -> dict[str, float]:
+        """Fetches flat numeric hardware factors from `/equipments/{sn}/telemetry`."""
+        target_sn = device_sn or self.config.serial_number
+        data = await self._request_data(
+            "GET",
+            f"/sems-plant/api/equipments/{target_sn}/telemetry",
+            params={"deviceType": device_type, "pwId": self.config.station_id},
+        )
+        return parse_equipment_telemetry_factors(data)
+
+    async def _resolve_battery_sn(self) -> Optional[str]:
+        """Returns cached `BAT_SYS` serial number (1h TTL), discovering via `/relatedDevices`."""
+        now_mono = time.monotonic()
+        if self._battery_sn_checked_at > 0.0 and (now_mono - self._battery_sn_checked_at) < _BATTERY_SN_TTL_SECONDS:
+            return self._battery_sn
+        try:
+            related = await self.fetch_related_devices()
+            self._battery_sn = extract_battery_sn(related)
+            self._battery_sn_checked_at = time.monotonic()
+        except Exception:
+            # Keep previous cached SN (if any); mark attempt timestamp so outages don't hammer cloud.
+            self._battery_sn_checked_at = time.monotonic()
+        return self._battery_sn
+
+    async def _fetch_hardware_details(self) -> tuple[dict[str, float], dict[str, float]]:
+        """Fetches optional `INVERTER` and `BAT_SYS` hardware factors with graceful fallback."""
+        inv_res, bat_sn_res = await asyncio.gather(
+            self.fetch_equipment_telemetry(device_sn=self.config.serial_number, device_type="INVERTER"),
+            self._resolve_battery_sn(),
+            return_exceptions=True,
+        )
+        inv_factors = inv_res if isinstance(inv_res, dict) else {}
+        bat_sn = bat_sn_res if isinstance(bat_sn_res, str) and bat_sn_res else None
+        bat_factors: dict[str, float] = {}
+        if bat_sn is not None:
+            try:
+                bat_factors = await self.fetch_equipment_telemetry(device_sn=bat_sn, device_type="BAT_SYS")
+            except Exception:
+                bat_factors = {}
+        return inv_factors, bat_factors
 
     async def fetch_station_flow(self) -> dict[str, Any]:
         """Fetches lightweight real-time power flow snapshot from `stations/flow`."""
@@ -600,13 +761,15 @@ class GoodWeCloudReader:
         flow_task = self.fetch_station_flow()
         stats_task = self._fetch_daily_statistics(today_str)
         info_task = self.fetch_station_basic_info()
-        flow_res, stats_res, info_res = await asyncio.gather(
-            flow_task, stats_task, info_task, return_exceptions=True
+        hw_task = self._fetch_hardware_details()
+        flow_res, stats_res, info_res, hw_res = await asyncio.gather(
+            flow_task, stats_task, info_task, hw_task, return_exceptions=True
         )
 
         if isinstance(stats_res, BaseException):
             raise stats_res
         basic_info = {} if isinstance(info_res, BaseException) else info_res
+        inv_factors, bat_factors = ({}, {}) if isinstance(hw_res, BaseException) else hw_res
 
         flow_status = ""
         if not isinstance(flow_res, BaseException):
@@ -620,8 +783,9 @@ class GoodWeCloudReader:
                 raise GoodWeCloudError("SEMS+ stations/flow and statisticsAndPreV2 returned no live power samples")
 
         reading_dt = _parse_pkt_timestamp(latest_tp)
+        is_night = reading_dt.hour >= 20 or reading_dt.hour < 5
         pv_w = round(max(0.0, live_vals.get("pSystem", 0.0) * 1000.0), 2)
-        if reading_dt.hour >= 20 or reading_dt.hour < 5:
+        if is_night:
             pv_w = 0.0
 
         load_w = round(max(0.0, live_vals.get("pConsum", 0.0) * 1000.0), 2)
@@ -647,31 +811,38 @@ class GoodWeCloudReader:
         soc_pct = round(max(0.0, min(100.0, live_vals.get("soc", 0.0))), 1)
 
         daily_totals = _extract_statistics_totals(stats_res)
+        hw = _parse_inverter_hardware_metrics(
+            inv_factors,
+            bat_factors,
+            bat_power_w=bat_w,
+            is_blackout=is_blackout,
+            is_night=is_night,
+        )
         dto = GoodWeLiveTelemetryDTO(
             timestamp_iso=reading_dt.isoformat(),
             model_name=self.config.model_name,
             serial_number=self.config.serial_number,
             battery_soc_pct=soc_pct,
-            battery_soh_pct=100.0,
-            battery_voltage_v=0.0,
-            battery_current_a=0.0,
+            battery_soh_pct=hw["battery_soh_pct"],
+            battery_voltage_v=hw["battery_voltage_v"],
+            battery_current_a=hw["battery_current_a"],
             battery_power_w=bat_w,
             battery_mode=battery_mode,
-            battery_temp_c=0.0,
-            pv1_voltage_v=0.0,
-            pv1_power_w=0.0,
-            pv2_voltage_v=0.0,
-            pv2_power_w=0.0,
+            battery_temp_c=hw["battery_temp_c"],
+            pv1_voltage_v=hw["pv1_voltage_v"],
+            pv1_power_w=hw["pv1_power_w"],
+            pv2_voltage_v=hw["pv2_voltage_v"],
+            pv2_power_w=hw["pv2_power_w"],
             total_pv_power_w=pv_w,
-            grid_voltage_v=0.0,
-            grid_frequency_hz=0.0,
+            grid_voltage_v=hw["grid_voltage_v"],
+            grid_frequency_hz=hw["grid_frequency_hz"],
             grid_active_power_w=grid_w,
             grid_mode="Not connected to grid" if is_blackout else "Inverter On-Grid",
             is_grid_connected=is_grid_connected,
             is_blackout=is_blackout,
             house_consumption_w=load_w,
-            backup_voltage_v=0.0,
-            backup_power_w=0.0,
+            backup_voltage_v=hw["backup_voltage_v"],
+            backup_power_w=hw["backup_power_w"],
             work_mode="Normal (Off-Grid)" if is_blackout else "Normal (On-Grid)",
             today_pv_kwh=daily_totals["today_pv_kwh"],
             today_export_kwh=daily_totals["today_export_kwh"],
@@ -679,8 +850,8 @@ class GoodWeCloudReader:
             today_load_kwh=daily_totals["today_load_kwh"],
             today_battery_charge_kwh=daily_totals["today_battery_charge_kwh"],
             today_battery_discharge_kwh=daily_totals["today_battery_discharge_kwh"],
-            inverter_temp_air_c=0.0,
-            inverter_temp_radiator_c=0.0,
+            inverter_temp_air_c=hw["inverter_temp_air_c"],
+            inverter_temp_radiator_c=hw["inverter_temp_radiator_c"],
             meter_total_export_kwh=None,
             meter_total_import_kwh=None,
         )

@@ -85,7 +85,15 @@ class VisionInspectRequest(BaseModel):
     )
     use_tta: bool = Field(
         default=True,
-        description="Enable 4-pass Test-Time Augmentation (TTA)",
+        description="Enable 2-pass horizontal Test-Time Augmentation (TTA)",
+    )
+    auto_roi: bool = Field(
+        default=True,
+        description="Conservatively trim non-panel sky/background bands on wide-angle CCTV frames",
+    )
+    roi_box: Optional[tuple[float, float, float, float]] = Field(
+        default=None,
+        description="Optional normalized (x1, y1, x2, y2) panel ROI box overriding auto_roi",
     )
     days_until_rain: int = Field(
         default=7,
@@ -110,6 +118,10 @@ class VisionInspectResponse(BaseModel):
     wash_cost_pkr: float
     recommended_action: str
     inference_time_ms: float
+    is_ood: bool = False
+    ood_cosine: Optional[float] = None
+    entropy: float = 0.0
+    roi_applied: bool = False
 
 
 class AgentAdvisoryRequest(BaseModel):

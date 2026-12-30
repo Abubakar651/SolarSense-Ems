@@ -209,15 +209,32 @@ class StreamCosineRBFHead(nn.Module):
         ovr = votes + conf / (3.0 * (conf.abs() + 1.0))
         return torch.softmax(ovr * self.df_temp, dim=1)
 
-    def forward_probs(self, raw_3c: torch.Tensor) -> torch.Tensor:
+    def _active_sv_max_cos(self, z: torch.Tensor) -> torch.Tensor:
+        """Maximum cosine similarity between each embedding and active non-zero support vectors."""
+        sv_norm = self.sv.norm(dim=1)
+        active = self.sv[sv_norm > 0.1]
+        if active.shape[0] == 0:
+            return torch.ones(z.shape[0], dtype=z.dtype, device=z.device)
+        return (z @ active.T).max(dim=1).values
+
+    def forward_probs_with_ood(self, raw_3c: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Returns `(probs, max_sv_cos)` with cosine-gated RBF blending to avoid OOD ovo_bias collapse."""
         z = _rootsift_block_normalize_torch(raw_3c, self.c_dim, self.feature_mean)
         logits_lin = self.linear(self.dropout(z) if self.training else z)
         probs_lin = torch.softmax(logits_lin, dim=1)
+        max_cos = self._active_sv_max_cos(z)
         w_svm = float(self.svm_weight.item())
         if w_svm <= 0.0 or len(self.pairs) == 0:
-            return probs_lin
+            return probs_lin, max_cos
+        # Smooth cosine gate: full SVM weight when max_cos >= 0.42, pure linear LR when max_cos <= 0.32.
+        gate = torch.clamp((max_cos - 0.32) / 0.10, 0.0, 1.0).unsqueeze(1)
+        eff_w = w_svm * gate
         probs_svm = self._svm_ovr_probs(z)
-        return (1.0 - w_svm) * probs_lin + w_svm * probs_svm
+        return (1.0 - eff_w) * probs_lin + eff_w * probs_svm, max_cos
+
+    def forward_probs(self, raw_3c: torch.Tensor) -> torch.Tensor:
+        probs, _ = self.forward_probs_with_ood(raw_3c)
+        return probs
 
 
 class MultiStreamCosineRBFClassifier(nn.Module):
@@ -230,32 +247,38 @@ class MultiStreamCosineRBFClassifier(nn.Module):
             {name: StreamCosineRBFHead(c_dim=c_dim, num_classes=num_classes, dropout=dropout) for name, c_dim, _ in STREAM_SPECS}
         )
 
-    def forward(self, concat_raw: torch.Tensor) -> torch.Tensor:
+    def forward_with_ood(self, concat_raw: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         offset = 0
         total_prob = None
+        total_cos = None
         total_w = 0.0
         for name, c_dim, weight in STREAM_SPECS:
             width = 3 * c_dim
             raw_slice = concat_raw[:, offset : offset + width]
             offset += width
-            # In uncalibrated training mode (synthetic tests), return raw linear logits sum for cross-entropy
             head: StreamCosineRBFHead = self.heads[name]  # type: ignore[assignment]
             if float(head.svm_weight.item()) <= 0.0 and self.training:
                 z = _rootsift_block_normalize_torch(raw_slice, c_dim, head.feature_mean)
                 logits_k = head.linear(head.dropout(z))
+                cos_k = head._active_sv_max_cos(z)
                 total_prob = logits_k * weight if total_prob is None else total_prob + logits_k * weight
             else:
-                prob_k = head.forward_probs(raw_slice)
+                prob_k, cos_k = head.forward_probs_with_ood(raw_slice)
                 total_prob = prob_k * weight if total_prob is None else total_prob + prob_k * weight
+            total_cos = cos_k * weight if total_cos is None else total_cos + cos_k * weight
             total_w += weight
 
-        assert total_prob is not None
+        assert total_prob is not None and total_cos is not None
         avg_out = total_prob / total_w
+        avg_cos = total_cos / total_w
         first_head: StreamCosineRBFHead = self.heads[STREAM_SPECS[0][0]]  # type: ignore[assignment]
         if float(first_head.svm_weight.item()) <= 0.0 and self.training:
-            return avg_out
-        # Convert calibrated probability distribution to temperature-consistent log-probabilities
-        return torch.log(torch.clamp(avg_out, min=1e-8, max=1.0)) * 1.35
+            return avg_out, avg_cos
+        return torch.log(torch.clamp(avg_out, min=1e-8, max=1.0)) * 1.35, avg_cos
+
+    def forward(self, concat_raw: torch.Tensor) -> torch.Tensor:
+        logits, _ = self.forward_with_ood(concat_raw)
+        return logits
 
 
 class SolarSenseDefectClassifier(nn.Module):
@@ -274,6 +297,10 @@ class SolarSenseDefectClassifier(nn.Module):
                 if isinstance(m, nn.BatchNorm2d):
                     m.eval()
         return self
+
+    def forward_with_ood(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        concat_feats = self.features(x)
+        return self.classifier.forward_with_ood(concat_feats)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         concat_feats = self.features(x)
@@ -303,11 +330,10 @@ def run_epoch(
             if is_train or not use_tta:
                 logits = model(images)
             else:
+                # 2-pass horizontal-only TTA (preserves upright rooftop/sky geometry).
                 l1 = model(images)
                 l2 = model(torch.flip(images, dims=[3]))
-                l3 = model(torch.flip(images, dims=[2]))
-                l4 = model(torch.flip(torch.flip(images, dims=[3]), dims=[2]))
-                logits = (l1 + l2 + l3 + l4) / 4.0
+                logits = (l1 + l2) / 2.0
 
             loss = criterion(logits, labels)
             if is_train:
@@ -335,11 +361,11 @@ def _extract_or_load_stream_features(
         s: len(datasets.ImageFolder(Path(root) / s, transform=tf)) for s in ("train", "val", "test")
     }
 
-    # Check if cached 260x260 features match the exact split counts
+    # Only reuse an explicitly horizontal 2-pass TTA cache (never stale 4-pass flipped caches).
     cache_valid = FEATURE_CACHE_DIR.is_dir()
     if cache_valid:
         for name, _, _ in STREAM_SPECS:
-            cpath = FEATURE_CACHE_DIR / f"{name}_{IMAGE_SIZE}.npz"
+            cpath = FEATURE_CACHE_DIR / f"{name}_{IMAGE_SIZE}_2tta.npz"
             if not cpath.exists():
                 cache_valid = False
                 break
@@ -351,11 +377,11 @@ def _extract_or_load_stream_features(
     if cache_valid:
         stream_data: dict[str, dict[str, np.ndarray]] = {}
         for name, _, _ in STREAM_SPECS:
-            d = np.load(FEATURE_CACHE_DIR / f"{name}_{IMAGE_SIZE}.npz", allow_pickle=True)
+            d = np.load(FEATURE_CACHE_DIR / f"{name}_{IMAGE_SIZE}_2tta.npz", allow_pickle=True)
             stream_data[name] = {k: d[k] for k in ("X_train", "y_train", "X_val", "y_val", "X_test", "y_test")}
         return stream_data
 
-    # Live extraction fallback for custom datasets
+    # Live extraction using 2-pass horizontal-only TTA (matching CCTVPanelMonitor inference).
     model.eval()
     stream_data = {name: {} for name, _, _ in STREAM_SPECS}
     with torch.no_grad():
@@ -366,19 +392,14 @@ def _extract_or_load_stream_features(
             ys: list[np.ndarray] = []
             for images, labels in dl:
                 images = images.to(device)
-                flips = [
-                    images,
-                    torch.flip(images, dims=[3]),
-                    torch.flip(images, dims=[2]),
-                    torch.flip(torch.flip(images, dims=[3]), dims=[2]),
-                ]
+                flips = [images, torch.flip(images, dims=[3])]
                 sum_streams: dict[str, torch.Tensor] = {}
                 for f_img in flips:
                     st = model.features.forward_streams(f_img)
                     for name, val in st.items():
                         sum_streams[name] = val if name not in sum_streams else sum_streams[name] + val
                 for name in accum:
-                    accum[name].append((sum_streams[name] / 4.0).cpu().numpy())
+                    accum[name].append((sum_streams[name] / 2.0).cpu().numpy())
                 ys.append(labels.numpy())
 
             y_arr = np.concatenate(ys)

@@ -15,7 +15,7 @@ import {
 
 const DEFAULT_VIDEO_SRC = '/media/station-panels-cctv.mp4';
 const AUTO_SCAN_INTERVAL_MS = 3000;
-const CAPTURE_WIDTH_PX = 320;
+const CAPTURE_WIDTH_PX = 848;
 
 interface PanelVisionCardProps {
   inspectFrame: (dataUrl: string, useTta?: boolean) => Promise<ActionResult<VisionFrameVerdict | null>>;
@@ -33,14 +33,14 @@ function formatVideoTime(seconds: number): string {
 /** Captures the active video frame to a JPEG data URL, or null when the frame isn't decoded yet. */
 function captureVideoFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement): string | null {
   if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return null;
-  const width = CAPTURE_WIDTH_PX;
-  const height = Math.max(180, Math.round((width * video.videoHeight) / video.videoWidth));
+  const width = Math.min(video.videoWidth, CAPTURE_WIDTH_PX);
+  const height = Math.max(1, Math.round((width * video.videoHeight) / video.videoWidth));
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.drawImage(video, 0, 0, width, height);
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
   return dataUrl.startsWith('data:image/') ? dataUrl : null;
 }
 
@@ -223,8 +223,10 @@ export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: 
             <div className="cctv-hud">
               <span className="cctv-cam">{`CCTV-01 · 904-A JT · ${frameTime}`}</span>
               {verdict ? (
-                <span className={`badge b-${conditionTone(verdict.condition)}`}>
-                  {`${CONDITION_LABELS[verdict.condition] ?? verdict.condition} · ${(verdict.confidence * 100).toFixed(1)}% · ${verdict.inferenceTimeMs.toFixed(0)} ms`}
+                <span className={`badge b-${verdict.isOod ? 'warn' : conditionTone(verdict.condition)}`}>
+                  {verdict.isOod
+                    ? `Uncertain frame · ${verdict.inferenceTimeMs.toFixed(0)} ms`
+                    : `${CONDITION_LABELS[verdict.condition] ?? verdict.condition} · ${(verdict.confidence * 100).toFixed(1)}% · ${verdict.inferenceTimeMs.toFixed(0)} ms`}
                 </span>
               ) : scan.status === 'demo' ? (
                 <span className="badge b-neutral">Sample demo</span>
@@ -258,7 +260,7 @@ export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: 
               aria-pressed={useTta}
               onClick={() => setUseTta((v) => !v)}
             >
-              {useTta ? '4-pass TTA: On' : 'Fast pass'}
+              {useTta ? '2-pass TTA: On' : 'Fast pass'}
             </button>
           </div>
         </div>

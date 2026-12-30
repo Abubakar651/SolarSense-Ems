@@ -6,7 +6,7 @@ import { usingMocks } from '@/services/mode';
 import { getServices } from '@/services';
 import type { InverterReading } from '@/types/domain/inverter';
 
-/** Full EfficientNet-B2 5-class diagnostic returned for one CCTV video frame. */
+/** Full 5-class optical diagnostic returned for one CCTV video frame. */
 export interface VisionFrameVerdict {
   condition: string;
   confidence: number;
@@ -20,6 +20,10 @@ export interface VisionFrameVerdict {
   washCostPkr: number;
   recommendedAction: string;
   inferenceTimeMs: number;
+  isOod?: boolean;
+  oodCosine?: number | null;
+  entropy?: number;
+  roiApplied?: boolean;
 }
 
 interface InspectFrameDto {
@@ -35,6 +39,10 @@ interface InspectFrameDto {
   wash_cost_pkr: number;
   recommended_action: string;
   inference_time_ms: number;
+  is_ood?: boolean;
+  ood_cosine?: number | null;
+  entropy?: number;
+  roi_applied?: boolean;
 }
 
 const MAX_DATA_URL_CHARS = 11_000_000;
@@ -84,5 +92,9 @@ export async function inspectVideoFrameAction(
     washCostPkr: dto.wash_cost_pkr,
     recommendedAction: dto.recommended_action,
     inferenceTimeMs: dto.inference_time_ms,
+    isOod: dto.is_ood ?? false,
+    oodCosine: dto.ood_cosine ?? null,
+    entropy: dto.entropy ?? 0,
+    roiApplied: dto.roi_applied ?? false,
   });
 }

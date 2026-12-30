@@ -810,13 +810,22 @@ async def inspect_panel_image(request: VisionInspectRequest, site: MySite):
 
     def _run_inference():
         monitor = _get_vision_monitor(app.state)
-        return monitor.predict_pil_image(pil_img, use_tta=request.use_tta)
+        return monitor.predict_pil_image(
+            pil_img,
+            use_tta=request.use_tta,
+            auto_roi=request.auto_roi,
+            roi_box=request.roi_box,
+        )
 
-    diag = await run_in_threadpool(_run_inference)
+    try:
+        diag = await run_in_threadpool(_run_inference)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
+    is_ood = bool(diag.get("is_ood", False))
     calc: SolarPlantLossCalculator = app.state.loss_calculator
     nominal_clear_sky_kwh = STATION_CLEAR_SKY_KWH * site.sizes.pv_kwp / RESIDENTIAL_ARRAY_KWP
-    est_derate = float(diag["estimated_derate_pr"])
+    est_derate = 0.0 if is_ood else float(diag["estimated_derate_pr"])
     est_daily_kwh_lost = round(nominal_clear_sky_kwh * est_derate, 2)
     dry_days, forecast_rain = await _dry_days(request.days_until_rain)
     roi = calc.evaluate_daily_cleaning_decision(
@@ -848,6 +857,12 @@ async def inspect_panel_image(request: VisionInspectRequest, site: MySite):
         ),
     }
 
+    recommended_action = (
+        "Low confidence / out-of-distribution frame — verify rooftop camera framing and panel visibility before acting."
+        if is_ood
+        else action_map.get(cond, roi["decision"])
+    )
+
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return VisionInspectResponse(
         condition=cond,
@@ -860,8 +875,12 @@ async def inspect_panel_image(request: VisionInspectRequest, site: MySite):
         estimated_daily_pkr_lost=roi["daily_revenue_lost_pkr"],
         projected_loss_before_rain_pkr=roi["projected_loss_before_rain_pkr"],
         wash_cost_pkr=roi["wash_cost_pkr"],
-        recommended_action=action_map.get(cond, roi["decision"]),
+        recommended_action=recommended_action,
         inference_time_ms=round(elapsed_ms, 2),
+        is_ood=is_ood,
+        ood_cosine=diag.get("ood_cosine"),
+        entropy=float(diag.get("entropy", 0.0)),
+        roi_applied=bool(diag.get("roi_applied", False)),
     )
 
 

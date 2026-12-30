@@ -27,7 +27,9 @@ import torch
 from PIL import Image
 from torchvision import transforms
 
+import math
 from src.vision.dataloader import IMAGE_SIZE, IMAGENET_MEAN, IMAGENET_STD
+from src.vision.roi_detector import NormalizedBox, detect_panel_roi
 from src.vision.train_classifier import DEFAULT_CHECKPOINT_PATH, build_model
 
 ALERTS_DIR = Path("data/processed/panel_images/cctv_alerts")
@@ -48,9 +50,13 @@ class CCTVPanelMonitor:
         checkpoint_path: Path = DEFAULT_CHECKPOINT_PATH,
         device: Optional[str] = None,
         confidence_threshold: float = 0.50,
+        ood_cos_threshold: float = 0.335,
+        ood_entropy_threshold: float = 0.90,
     ):
         self.device = torch.device(device if device else ("cuda" if torch.cuda.is_available() else "cpu"))
         self.confidence_threshold = confidence_threshold
+        self.ood_cos_threshold = ood_cos_threshold
+        self.ood_entropy_threshold = ood_entropy_threshold
         self.checkpoint_path = Path(checkpoint_path)
 
         if not self.checkpoint_path.exists():
@@ -84,20 +90,43 @@ class CCTVPanelMonitor:
         pil_img: Image.Image,
         use_tta: bool = True,
         temperature: float = 0.75,
+        auto_roi: bool = True,
+        roi_box: Optional[NormalizedBox] = None,
     ) -> Dict[str, Any]:
-        """Classifies a PIL image using 4-pass Test-Time Augmentation (TTA) and calibrated softmax."""
-        tensor = self.transform(pil_img.convert("RGB")).unsqueeze(0).to(self.device)
+        """
+        Classifies a PIL image using optional rooftop ROI cropping, 2-pass horizontal-only TTA
+        (preserving upright sky/roof geometry), temperature-scaled softmax, and OOD rejection.
+        """
+        if roi_box is not None or auto_roi:
+            cropped_img, roi_meta = detect_panel_roi(pil_img, roi_box=roi_box)
+        else:
+            cropped_img = pil_img.convert("RGB")
+            roi_meta = {"roi_applied": False, "roi_mode": "none", "roi_box": (0.0, 0.0, 1.0, 1.0)}
+
+        tensor = self.transform(cropped_img).unsqueeze(0).to(self.device)
+        has_ood = callable(getattr(self.model, "forward_with_ood", None))
 
         with torch.no_grad():
             if not use_tta:
-                logits = self.model(tensor)
+                if has_ood:
+                    logits, ood_cos_t = self.model.forward_with_ood(tensor)
+                    ood_cosine: Optional[float] = float(ood_cos_t[0].item())
+                else:
+                    logits = self.model(tensor)
+                    ood_cosine = None
             else:
-                # 4-pass TTA (original, horizontal flip, vertical flip, 180-degree diagonal flip)
-                l1 = self.model(tensor)
-                l2 = self.model(torch.flip(tensor, dims=[3]))
-                l3 = self.model(torch.flip(tensor, dims=[2]))
-                l4 = self.model(torch.flip(torch.flip(tensor, dims=[3]), dims=[2]))
-                logits = (l1 + l2 + l3 + l4) / 4.0
+                # 2-pass horizontal-only TTA (never invert sky/roof vertically or 180 deg).
+                flipped = torch.flip(tensor, dims=[3])
+                if has_ood:
+                    l1, c1 = self.model.forward_with_ood(tensor)
+                    l2, c2 = self.model.forward_with_ood(flipped)
+                    logits = (l1 + l2) / 2.0
+                    ood_cosine = float(((c1 + c2) / 2.0)[0].item())
+                else:
+                    l1 = self.model(tensor)
+                    l2 = self.model(flipped)
+                    logits = (l1 + l2) / 2.0
+                    ood_cosine = None
 
             # Temperature-scaled confidence calibration
             t = max(temperature, 0.1)
@@ -107,8 +136,22 @@ class CCTVPanelMonitor:
             pred_label = self.idx_to_class[pred_idx]
             confidence = probs[pred_idx].item()
 
-        derate_pr, severity = DERATE_COEFFICIENTS.get(pred_label, (0.0, "UNKNOWN"))
-        requires_cleaning = pred_label in {"dusty", "bird_drop"}
+            # Normalized Shannon entropy in [0.0, 1.0]
+            p_np = probs.clamp(min=1e-12)
+            max_ent = math.log(max(2, len(self.class_to_idx)))
+            entropy = float((-(p_np * torch.log(p_np)).sum() / max_ent).item())
+
+        is_ood = (
+            (ood_cosine is not None and ood_cosine < self.ood_cos_threshold)
+            or (entropy > self.ood_entropy_threshold)
+        )
+        if is_ood:
+            derate_pr = 0.0
+            severity = "NONE"
+            requires_cleaning = False
+        else:
+            derate_pr, severity = DERATE_COEFFICIENTS.get(pred_label, (0.0, "UNKNOWN"))
+            requires_cleaning = pred_label in {"dusty", "bird_drop"}
 
         return {
             "condition": pred_label,
@@ -119,6 +162,11 @@ class CCTVPanelMonitor:
             "all_probabilities": {
                 self.idx_to_class[i]: round(probs[i].item(), 4) for i in range(len(self.class_to_idx))
             },
+            "is_ood": is_ood,
+            "ood_cosine": round(ood_cosine, 4) if ood_cosine is not None else None,
+            "entropy": round(entropy, 4),
+            "roi_applied": bool(roi_meta["roi_applied"]),
+            "roi_box": roi_meta["roi_box"],
         }
 
     def process_frame(

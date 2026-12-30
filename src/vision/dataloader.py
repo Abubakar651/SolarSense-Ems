@@ -23,11 +23,11 @@ IMAGENET_STD = [0.229, 0.224, 0.225]
 def build_transforms(train: bool) -> transforms.Compose:
     steps = [transforms.Resize((IMAGE_SIZE, IMAGE_SIZE))]
     if train:
-        # Solar panel defects are invariant to horizontal and vertical flips.
-        # Gentle photometric jitter preserves the critical optical contrast between clean and dusty panels.
+        # Rooftop CCTV solar panels preserve horizontal symmetry, never upside-down sky/roof geometry.
+        # Gentle perspective and photometric jitter simulate tilt variance and Lahore ambient dust contrast.
         steps += [
             transforms.RandomHorizontalFlip(p=0.5),
-            transforms.RandomVerticalFlip(p=0.5),
+            transforms.RandomPerspective(distortion_scale=0.10, p=0.25),
             transforms.ColorJitter(brightness=0.08, contrast=0.08, saturation=0.05),
         ]
     steps += [transforms.ToTensor(), transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD)]

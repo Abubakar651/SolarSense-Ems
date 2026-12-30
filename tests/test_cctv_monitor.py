@@ -75,3 +75,97 @@ def test_process_source_directory(monitor, tmp_path: Path):
     assert "condition" in results[0]
     assert "confidence" in results[0]
     assert results[0]["condition"] in monitor.class_to_idx
+
+
+def test_predict_uses_horizontal_only_tta(monitor, monkeypatch):
+    flip_dims: list[tuple[int, ...]] = []
+    orig_flip = torch.flip
+
+    def spy_flip(tensor, dims):
+        flip_dims.append(tuple(dims))
+        return orig_flip(tensor, dims)
+
+    monkeypatch.setattr(torch, "flip", spy_flip)
+    img = Image.new("RGB", (260, 260), (90, 90, 90))
+    diag = monitor.predict_pil_image(img, use_tta=True, auto_roi=False)
+    assert flip_dims == [(3,)]  # Horizontal flip only — never vertical (2,) or 180-deg.
+    assert "is_ood" in diag and "entropy" in diag
+
+
+def test_ood_rejection_on_blank_and_noise_frames(monitor):
+    ood_samples = [
+        Image.new("RGB", (640, 480), (128, 128, 128)),
+        Image.new("RGB", (640, 480), (135, 206, 235)),
+        Image.fromarray(np.random.RandomState(42).randint(0, 255, (480, 640, 3), dtype=np.uint8)),
+    ]
+    for img in ood_samples:
+        diag = monitor.predict_pil_image(img, use_tta=True, auto_roi=True)
+        assert diag["is_ood"] is True
+        assert diag["severity"] == "NONE"
+        assert diag["estimated_derate_pr"] == 0.0
+        assert diag["requires_cleaning"] is False
+
+
+def test_roi_detector_trims_wide_sky_and_preserves_square_images():
+    from src.vision.roi_detector import detect_panel_roi
+
+    # Square close-up must remain untouched
+    sq = Image.new("RGB", (260, 260), (40, 50, 70))
+    out_sq, meta_sq = detect_panel_roi(sq)
+    assert meta_sq["roi_applied"] is False
+    assert out_sq.size == (260, 260)
+
+    # Wide-angle 16:9 frame with bright sky band (top 30%) and dark PV array below
+    arr = np.full((480, 848, 3), 235, dtype=np.uint8)
+    arr[150:440, 60:790] = (35, 45, 70)
+    wide = Image.fromarray(arr)
+    out_wide, meta_wide = detect_panel_roi(wide)
+    assert meta_wide["roi_applied"] is True
+    assert out_wide.height < wide.height
+
+
+def test_cosine_gated_rbf_avoids_clean_collapse_on_ood_embedding():
+    from src.vision.train_classifier import StreamCosineRBFHead
+
+    head = StreamCosineRBFHead(c_dim=4, num_classes=3, max_sv=16)
+    with torch.no_grad():
+        head.sv.zero_()
+        head.sv[0, :4] = torch.tensor([1.0, 0.0, 0.0, 0.0])
+        head.sv[0] = head.sv[0] / head.sv[0].norm()
+        head.gamma.fill_(1.0)
+        head.svm_weight.fill_(0.5)
+        head.ovo_bias.copy_(torch.tensor([10.0, 10.0, 0.0]))
+        head.linear.weight.zero_()
+        head.linear.bias.copy_(torch.tensor([0.0, 2.0, 0.0]))  # Linear favors class 1
+
+    # Orthogonal OOD embedding (max_cos == 0.0) must bypass RBF ovo_bias completely.
+    raw = torch.zeros(1, 12)
+    raw[0, 1] = 10.0
+    probs, max_cos = head.forward_probs_with_ood(raw)
+    assert max_cos.item() <= 0.32
+    assert probs[0].argmax().item() == 1
+
+
+def test_station_cctv_video_detects_dusty_not_clean(monitor):
+    video_path = Path("frontend/public/media/station-panels-cctv.mp4")
+    if not video_path.exists():
+        pytest.skip("Station CCTV demo video not found")
+    cap = cv2.VideoCapture(str(video_path))
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    dusty_hits = 0
+    sampled = 0
+    try:
+        for fi in np.linspace(0, total - 1, 5, dtype=int):
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(fi))
+            ok, frame = cap.read()
+            if not ok:
+                continue
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            diag = monitor.predict_pil_image(Image.fromarray(rgb), use_tta=True, auto_roi=True)
+            sampled += 1
+            if diag["condition"] == "dusty":
+                dusty_hits += 1
+    finally:
+        cap.release()
+    assert sampled == 5
+    assert dusty_hits >= 4, f"Expected >=4/5 dusty frames on station CCTV, got {dusty_hits}/{sampled}"

@@ -68,13 +68,15 @@ export function PanelVisionDiagnostics({ scan, frameTime, useTta }: PanelVisionD
           <div className="cctv-verdict">
             <div className="cctv-verdict-top">
               <div>
-                <div className="xs muted">{`Frame ${frameTime} · ${useTta ? '4-pass TTA' : 'Single pass'} · ${verdict.inferenceTimeMs.toFixed(0)} ms`}</div>
+                <div className="xs muted">{`Frame ${frameTime} · ${useTta ? '2-pass TTA' : 'Single pass'}${verdict.roiApplied ? ' · ROI' : ''} · ${verdict.inferenceTimeMs.toFixed(0)} ms`}</div>
                 <div style={{ fontSize: '1.125rem', fontWeight: 600, marginTop: 2 }}>
-                  {`${CONDITION_LABELS[verdict.condition] ?? verdict.condition} (${(verdict.confidence * 100).toFixed(1)}%)`}
+                  {verdict.isOod
+                    ? 'Uncertain / OOD frame'
+                    : `${CONDITION_LABELS[verdict.condition] ?? verdict.condition} (${(verdict.confidence * 100).toFixed(1)}%)`}
                 </div>
               </div>
-              <span className={`badge b-${conditionTone(verdict.condition)}`}>
-                {`Severity: ${verdict.severity}`}
+              <span className={`badge b-${verdict.isOod ? 'warn' : conditionTone(verdict.condition)}`}>
+                {verdict.isOod ? 'Needs review' : `Severity: ${verdict.severity}`}
               </span>
             </div>
             <p className="small muted" style={{ marginTop: 8 }}>

@@ -3,8 +3,8 @@ import type { InverterReading } from '@/types/domain/inverter';
 
 /** Share of the stored energy that reaches the home when the battery discharges. */
 export const DISCHARGE_EFFICIENCY = 0.95;
-/** GoodWe GW10K-ES-C10 inverter standby/idle self-consumption during islanded operation (60 W). */
-export const INVERTER_STANDBY_KW = 0.06;
+/** GoodWe GW10K-ES-C10 inverter active backup tare loss (40 W; sleep standby <10 W). */
+export const INVERTER_STANDBY_KW = 0.04;
 /** Astronomical night in Lahore (20:00-04:00), when the battery alone carries the home in an outage. */
 const NIGHT_HOURS = [20, 21, 22, 23, 0, 1, 2, 3];
 

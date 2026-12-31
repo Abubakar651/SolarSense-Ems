@@ -14,7 +14,7 @@ import type { DayPlan } from '@/types/domain/energy';
 import type { InverterReading } from '@/types/domain/inverter';
 import { fmt, pad } from '@/lib/format';
 import type { ActionResult } from '@/services/http/action-result';
-import type { LiveWeatherDto } from '@/services/http/dto';
+import type { BackupEstimateDto, LiveWeatherDto } from '@/services/http/dto';
 import type { AttentionItem } from '../attention';
 import type { VisionFrameVerdict } from '../actions';
 import { useInverterReading } from '../use-inverter-reading';
@@ -40,6 +40,8 @@ interface DashboardLiveProps {
   headerExtra?: ReactNode;
   /** Live Lahore weather + 4-day forecast for the header weather widget. */
   weather?: LiveWeatherDto | null;
+  /** Seasonal blackout-aware TTE backup estimate from the backend. */
+  backupEstimate?: BackupEstimateDto | null;
 }
 
 /** Everything on the dashboard that follows the clock and the inverter. */
@@ -52,13 +54,25 @@ export function DashboardLive({
   headerTitle,
   headerExtra,
   weather = null,
+  backupEstimate = null,
 }: DashboardLiveProps) {
   const now = useSampleClock();
   const reading = useInverterReading(initialReading, readInverter);
   const snap = dashboardSnapshot(plan, now, reading);
   const facts = dayFacts(plan);
-  const flowDetail = buildDashboardFlowDetail(plan, now, reading, snap, facts);
   const offline = snap.source === 'offline';
+  const backupHoursValue =
+    !offline && backupEstimate ? backupEstimate.display_hours : snap.backupHours;
+  const backupSubValue =
+    !offline && backupEstimate ? backupEstimate.basis_label : snap.backupSub;
+  const baseFlowDetail = buildDashboardFlowDetail(plan, now, reading, snap, facts);
+  const flowDetail =
+    !offline && backupEstimate && baseFlowDetail.battery
+      ? {
+          ...baseFlowDetail,
+          battery: { ...baseFlowDetail.battery, backupHours: backupEstimate.display_hours },
+        }
+      : baseFlowDetail;
   const note = forecastNote(plan);
   const today =
     reading?.status === 'online'
@@ -132,12 +146,12 @@ export function DashboardLive({
               OFFLINE_VALUE
             ) : (
               <>
-                <CountUp value={snap.backupHours} />
+                <CountUp value={backupHoursValue} />
                 <small>hours</small>
               </>
             )
           }
-          sub={offline ? 'Inverter offline' : snap.backupSub}
+          sub={offline ? 'Inverter offline' : backupSubValue}
         />
       </KpiStrip>
 

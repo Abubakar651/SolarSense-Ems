@@ -172,7 +172,7 @@ describe('dashboardSnapshot with the inverter', () => {
       { hour: 20, minute: 0 },
       reading({ batterySocPct: 50, houseConsumptionW: 1000 }),
     );
-    // (0.5 × 5.12 − 0.768) × 0.95 / (1.0 + 0.06 standby)
+    // (0.5 × 5.12 − 0.768) × 0.95 / (1.0 + 0.04 standby)
     expect(snap.backupHours).toBe('1.6');
   });
 

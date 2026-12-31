@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from src.api.backup_estimator import BackupEstimateOut, compute_backup_estimate
 from src.api.db.models import utc_now
 from src.api.day_curve import DayCurveOut, DayNotFound, day_curve_for_site
 from src.api.deps import get_now
@@ -25,7 +26,7 @@ from src.api.rain_forecast import RainForecastOut, RainForecastService, RainUnav
 from src.api.site_insights import energy_for_site, outages_for_site, with_tariff
 from src.api.site_samples import SiteSampleCache
 from src.api.site_soiling import SiteSoilingService, SoilingCollectingError
-from src.api.telemetry_logger import load_alarms
+from src.api.telemetry_logger import fetch_site_telemetry, load_alarms
 from src.api.user_site import MySite
 from src.data_engineering.feature_store import PKT_TZ
 from src.data_engineering.goodwe_cloud_reader import SEMSAlarmEventDTO
@@ -146,6 +147,67 @@ async def get_outage_history(request: Request, site: MySite, now: Now) -> Outage
             alarms=alarms,
             now=now,
             sems_curves=sems_curves,
+        )
+    )
+
+
+@router.get("/backup-estimate", response_model=BackupEstimateOut)
+async def get_backup_estimate(request: Request, site: MySite, now: Now) -> BackupEstimateOut:
+    """
+    Hybrid seasonal blackout-aware Time-to-Empty (TTE) backup runtime estimate
+    for the signed-in user's site (Victron/Tesla smoothing + HEMS forward integral).
+    """
+    samples, alarms = await _load(lambda: (_site_samples(request, site), _site_alarms(request, site, now)))
+    sems_curves = await _fetch_missing_sems_curves(request, site, alarms, samples, now)
+    outage_history = await _load(
+        lambda: outages_for_site(site, samples, alarms=alarms, now=now, sems_curves=sems_curves)
+    )
+
+    live_tel = None
+    try:
+        live_tel = await fetch_site_telemetry(
+            serial=site.inverter_serial,
+            cloud_reader=getattr(request.app.state, "sems_cloud_reader", None),
+        )
+    except Exception:
+        live_tel = None
+
+    plan_load_kw: list[float] | None = None
+    plan_soc_pct: float | None = None
+    live_plan_svc = getattr(request.app.state, "live_plan", None)
+    if live_plan_svc is not None:
+        try:
+            inputs = await live_plan_svc.inputs(site)
+            scale = site.sizes.pv_kwp / 7.02 if site.sizes.pv_kwp > 0 else 1.0
+            plan_load_kw = [float(x) * scale for x in inputs.forecast.load_kw]
+            if inputs.initial_soc is not None:
+                plan_soc_pct = float(inputs.initial_soc.pct)
+        except Exception:
+            plan_load_kw = None
+
+    battery_kwh = float(site.sizes.battery_kwh)
+    reserve_kwh = battery_kwh * (float(site.sizes.reserve_pct) / 100.0)
+
+    return await run_in_threadpool(
+        lambda: compute_backup_estimate(
+            battery_kwh=battery_kwh,
+            reserve_kwh=reserve_kwh,
+            events=outage_history.events,
+            samples=samples,
+            now=now,
+            live_soc_pct=live_tel.battery_soc_pct if live_tel is not None else None,
+            live_soh_pct=live_tel.battery_soh_pct if live_tel is not None else None,
+            live_temp_c=live_tel.battery_temp_c if live_tel is not None else None,
+            live_house_kw=(live_tel.house_consumption_w / 1000.0) if live_tel is not None else None,
+            live_backup_kw=(
+                (live_tel.backup_power_w / 1000.0)
+                if live_tel is not None and live_tel.backup_power_w is not None
+                else None
+            ),
+            live_solar_kw=(live_tel.total_pv_power_w / 1000.0) if live_tel is not None else None,
+            is_blackout=bool(live_tel.is_blackout) if live_tel is not None else False,
+            plan_load_kw=plan_load_kw,
+            plan_soc_pct=plan_soc_pct,
         )
     )
 

@@ -5,6 +5,7 @@ import type { DailyEnergy, OutageRecord } from '../mock/lhr-res-01-history';
 import type { EnergyRates } from '../mock/valuation';
 import { apiFetch, apiGet } from '../http/client';
 import type {
+  BackupEstimateDto,
   DateBoundsDto,
   EnergyHistoryDto,
   LiveWeatherDto,
@@ -123,6 +124,13 @@ export const fetchRainForecast = cache(() => apiGet<RainForecastDto>('/api/insig
 export const fetchLiveWeather = cache(async (): Promise<LiveWeatherDto | null> => {
   try {
     return await apiGet<LiveWeatherDto>('/api/weather');
+  } catch {
+    return null;
+  }
+});
+export const fetchBackupEstimate = cache(async (): Promise<BackupEstimateDto | null> => {
+  try {
+    return await apiGet<BackupEstimateDto>('/api/insights/backup-estimate');
   } catch {
     return null;
   }

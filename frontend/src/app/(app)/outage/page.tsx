@@ -13,6 +13,7 @@ import { BackupKpi } from '@/features/outage/components/backup-kpi';
 import { RiskChart } from '@/features/outage/components/risk-chart';
 import { RISK_LABEL, riskLevel, zeroOutageData } from '@/features/outage/view-model';
 import { getServices } from '@/services';
+import { fetchBackupEstimate } from '@/services/repositories/insights.http';
 
 export const metadata: Metadata = { title: 'Outage & backup' };
 
@@ -22,7 +23,11 @@ const RISK_BADGE = { 0: 'b-ok', 1: 'b-warn', 2: 'b-bad' } as const;
 
 export default async function OutagePage() {
   const { energy, outage, inverter } = getServices();
-  const [planResult, result] = await Promise.all([energy.getDayPlan(), outage.getOutage()]);
+  const [planResult, result, backupEstimate] = await Promise.all([
+    energy.getDayPlan(),
+    outage.getOutage(),
+    fetchBackupEstimate(),
+  ]);
   const plan = planResult.status === 'ready' ? planResult.plan : null;
   const initialReading = plan !== null && !plan.isSample ? await inverter.getLive() : null;
   const data = result.status === 'ready' ? result.data : zeroOutageData();
@@ -84,6 +89,7 @@ export default async function OutagePage() {
             plan={plan}
             initialReading={initialReading}
             readInverter={readInverterAction}
+            backupEstimate={backupEstimate}
           />
         )}
         <KpiCard

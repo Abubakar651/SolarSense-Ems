@@ -153,6 +153,25 @@ export interface RainForecastDto {
   horizon_days: number;
 }
 
+/** GET /api/insights/backup-estimate: Hybrid seasonal blackout-aware TTE backup estimate. */
+export interface BackupEstimateDto {
+  hours: number;
+  hours_min: number;
+  hours_max: number;
+  display_hours: string;
+  range_label: string;
+  basis_label: string;
+  mode: 'blackout_live' | 'grid_connected' | 'plan_fallback';
+  season: 'Winter' | 'Spring/Autumn' | 'Summer';
+  seasonal_blackout_kw: number;
+  live_load_kw: number;
+  soc_pct: number;
+  soh_pct: number;
+  temp_factor: number;
+  event_count: number;
+  solar_offset_active: boolean;
+}
+
 /** GET /api/weather: Live Lahore weather (Open-Meteo primary, GoodWe SEMS+ fallback). */
 export interface LiveWeatherDto {
   location: string;

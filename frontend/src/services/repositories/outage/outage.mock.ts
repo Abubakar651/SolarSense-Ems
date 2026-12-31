@@ -39,7 +39,7 @@ function toEvent(outage: OutageRecord, reservePct: number): OutageEvent {
     date: shortDate(date),
     started: start,
     duration: durationLabel(minutes),
-    batteryUsed: `${kwh.toFixed(1)} kWh`,
+    batteryUsed: kwh === null ? '—' : `${kwh.toFixed(1)} kWh`,
     hitReserve: hitReserve(outage, reservePct),
   };
 }

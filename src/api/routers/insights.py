@@ -8,9 +8,10 @@ for Lahore.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
-from typing import Annotated, TypeVar
+from datetime import date, datetime, timedelta, timezone
+from typing import Annotated, Any, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
@@ -58,15 +59,93 @@ def _site_alarms(request: Request, site: MySite, now: datetime) -> list[SEMSAlar
     return load_alarms(request.app.state.read_session_factory, site.site_id, now - HISTORY_WINDOW, now)
 
 
+_SEMS_CURVE_TODAY_TTL = timedelta(minutes=5)
+_MAX_ENRICH_DATES = 7
+
+
+async def _fetch_missing_sems_curves(
+    request: Request,
+    site: MySite,
+    alarms: list[SEMSAlarmEventDTO],
+    samples: list[TelemetrySample],
+    now: datetime,
+) -> dict[str, dict[str, Any]]:
+    """
+    For recent station grid-loss alarms that have no overlapping local `inverter_samples`,
+    fetches the SEMS+ `statisticsAndPreV2` intraday curve (cached per date) so `/outage`
+    reports real battery discharge kWh instead of `0.0 kWh`.
+    """
+    reader = getattr(request.app.state, "sems_cloud_reader", None)
+    if not site.is_station or reader is None or not alarms:
+        return {}
+
+    now_utc = now.astimezone(timezone.utc)
+    today_iso = now_utc.astimezone(PKT_TZ).date().isoformat()
+
+    # Find recent grid-loss alarms (>= 15 min) missing local telemetry overlap.
+    missing_dates: list[str] = []
+    seen_dates: set[str] = set()
+    for alarm in sorted(alarms, key=lambda a: a.started_at, reverse=True):
+        if not alarm.is_grid_loss:
+            continue
+        start_utc = alarm.started_at.astimezone(timezone.utc)
+        end_utc = alarm.ended_at.astimezone(timezone.utc) if alarm.ended_at is not None else max(start_utc, now_utc)
+        if max(alarm.duration_minutes, (end_utc - start_utc).total_seconds() / 60.0) < 15.0:
+            continue
+        has_sample = any(start_utc <= s.recorded_at.astimezone(timezone.utc) <= end_utc for s in samples)
+        if has_sample:
+            continue
+        d_iso = start_utc.astimezone(PKT_TZ).date().isoformat()
+        if d_iso not in seen_dates:
+            seen_dates.add(d_iso)
+            missing_dates.append(d_iso)
+            if len(missing_dates) >= _MAX_ENRICH_DATES:
+                break
+
+    if not missing_dates:
+        return {}
+
+    cache: dict[str, tuple[dict[str, Any], datetime]] = getattr(request.app.state, "sems_outage_curve_cache", None)
+    if cache is None:
+        cache = {}
+        request.app.state.sems_outage_curve_cache = cache
+
+    result: dict[str, dict[str, Any]] = {}
+    to_fetch: list[str] = []
+    for d_iso in missing_dates:
+        entry = cache.get(d_iso)
+        if entry is not None:
+            payload, fetched_at = entry
+            if d_iso != today_iso or (now_utc - fetched_at) < _SEMS_CURVE_TODAY_TTL:
+                result[d_iso] = payload
+                continue
+        to_fetch.append(d_iso)
+
+    if to_fetch:
+        fetched = await asyncio.gather(
+            *(reader.fetch_day_power_curve(d_iso) for d_iso in to_fetch),
+            return_exceptions=True,
+        )
+        for d_iso, payload in zip(to_fetch, fetched):
+            if isinstance(payload, dict) and payload.get("dataList"):
+                cache[d_iso] = (payload, now_utc)
+                result[d_iso] = payload
+
+    return result
+
+
 @router.get("/outages", response_model=OutageHistoryOut)
 async def get_outage_history(request: Request, site: MySite, now: Now) -> OutageHistoryOut:
     """Grid outages of 15 minutes or more at the user's site, oldest first."""
+    samples, alarms = await _load(lambda: (_site_samples(request, site), _site_alarms(request, site, now)))
+    sems_curves = await _fetch_missing_sems_curves(request, site, alarms, samples, now)
     return await _load(
         lambda: outages_for_site(
             site,
-            _site_samples(request, site),
-            alarms=_site_alarms(request, site, now),
+            samples,
+            alarms=alarms,
             now=now,
+            sems_curves=sems_curves,
         )
     )
 

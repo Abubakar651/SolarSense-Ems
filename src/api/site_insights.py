@@ -8,8 +8,9 @@ site's data. Pure: samples and dates come from the caller.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
+from typing import Any
 
 import polars as pl
 
@@ -128,9 +129,12 @@ def outages_for_site(
     *,
     alarms: Sequence[SEMSAlarmEventDTO] = (),
     now: datetime | None = None,
+    sems_curves: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> OutageHistoryOut:
     sample_events = outage_events(samples)
-    alarm_events = alarm_outage_events(alarms, samples, now=now) if alarms else []
+    alarm_events = (
+        alarm_outage_events(alarms, samples, now=now, sems_curves=sems_curves) if alarms else []
+    )
     merged = merge_outage_events(alarm_events, sample_events)
     days = sorted(
         {

@@ -52,11 +52,13 @@ from src.api.telemetry_logger import (
     InverterNotConfiguredError,
     InverterSerialMismatchError,
     fetch_site_telemetry,
+    load_alarms,
     load_samples,
     meter_day_baseline,
     resolve_today_grid_energy,
     run_inverter_logger,
 )
+from src.api.weather_service import LiveWeatherOut, LiveWeatherService
 from src.api.user_site import MySite, UserSite
 from src.api.insights import DatasetUnavailable
 from src.api.site_soiling import SoilingCollectingError
@@ -190,6 +192,11 @@ async def lifespan(app: FastAPI):
         fetch_weather=partial(fetch_lahore_day_forecast, weather_client),
         clock=utc_now,
         tariff_engine=lesco_engine,
+        load_alarms=partial(load_alarms, app.state.read_session_factory),
+    )
+    app.state.weather_service = LiveWeatherService(
+        weather_client,
+        sems_reader=app.state.sems_cloud_reader,
     )
     app.state.rain_forecast = RainForecastService(partial(fetch_lahore_daily_rain, weather_client), utc_now)
     app.state.site_soiling = SiteSoilingService(
@@ -1488,6 +1495,19 @@ async def get_inverter_live(site: MySite):
         raise
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Inverter offline or unreachable: {e}")
+
+
+@app.get("/api/weather", response_model=LiveWeatherOut, tags=["Weather"])
+async def get_live_weather(now: Now) -> LiveWeatherOut:
+    """Live Lahore weather (Open-Meteo primary, cross-verified with GoodWe SEMS+ fallback)."""
+    service: LiveWeatherService = app.state.weather_service
+    try:
+        return await service.get_weather(now)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"weather_unavailable: {exc}",
+        ) from None
 
 
 @app.get("/api/ml/status", tags=["MLOps"])

@@ -55,11 +55,11 @@ export function flowDescription({
 }
 
 const DIAGRAM_HOTSPOTS: readonly FlowHotspotDef[] = [
-  { id: 'solar', label: 'Solar Array', left: 39, top: 3, width: 39, height: 26, placement: 'bottom' },
-  { id: 'grid', label: 'LESCO Grid', left: 5, top: 36, width: 22, height: 42, placement: 'right' },
-  { id: 'inverter', label: 'GoodWe Inverter', left: 43, top: 39, width: 14, height: 22, placement: 'right' },
-  { id: 'battery', label: 'LiFePO4 Battery', left: 73, top: 36, width: 22, height: 42, placement: 'left' },
-  { id: 'home', label: 'Home Load', left: 38, top: 69, width: 24, height: 29, placement: 'top' },
+  { id: 'solar', label: 'Solar Array', left: 41.8, top: 2.3, width: 34.5, height: 27.3, placement: 'bottom' },
+  { id: 'grid', label: 'LESCO Grid', left: 5.5, top: 35.6, width: 21.8, height: 43.2, placement: 'right' },
+  { id: 'inverter', label: 'GoodWe Inverter', left: 43.2, top: 37.9, width: 13.6, height: 22.7, placement: 'right' },
+  { id: 'battery', label: 'LiFePO4 Battery', left: 72.3, top: 35.6, width: 22.7, height: 43.2, placement: 'left' },
+  { id: 'home', label: 'Home Load', left: 41.8, top: 68.9, width: 34.5, height: 27.3, placement: 'top' },
 ];
 
 const RING_R = 26;

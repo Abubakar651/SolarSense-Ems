@@ -7,8 +7,9 @@ recorded dataset's convention: an hour's mean power in kW is that hour's energy 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time, timedelta, timezone
+from typing import Any
 
 import numpy as np
 import polars as pl
@@ -196,17 +197,95 @@ def _outage_window_utc(event: OutageEventOut) -> tuple[datetime, datetime]:
     return start_utc, end_utc
 
 
+def _parse_curve_tp_utc(tp: Any) -> datetime | None:
+    if not isinstance(tp, str) or not tp.strip():
+        return None
+    text = tp.strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=PKT_TZ).astimezone(timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def sems_curve_outage_energy(
+    curve_data: Mapping[str, Any],
+    start_utc: datetime,
+    end_utc: datetime,
+    *,
+    battery_capacity_kwh: float = 5.12,
+) -> tuple[float | None, float | None]:
+    """
+    Computes `(battery_discharge_kwh, soc_end_pct)` for an outage window `[start_utc, end_utc]`
+    from a GoodWe SEMS+ `statisticsAndPreV2` intraday curve payload.
+
+    In SEMS+ `statisticsAndPreV2`, `pBat` is positive when discharging (kW), `pConsum` is
+    household load (kW), `pSystem` is PV generation (kW), and `soc` is battery state of charge (%).
+    """
+    series_map: dict[str, list[dict[str, Any]]] = {}
+    for entry in curve_data.get("dataList") or []:
+        if isinstance(entry, dict) and entry.get("item"):
+            series_map[str(entry["item"])] = entry.get("powerData") or []
+
+    def _window_points(item: str) -> list[tuple[datetime, float]]:
+        pts: list[tuple[datetime, float]] = []
+        for pt in series_map.get(item, []):
+            if not isinstance(pt, dict) or pt.get("power") is None:
+                continue
+            dt = _parse_curve_tp_utc(pt.get("tp"))
+            if dt is None or dt < start_utc or dt > end_utc:
+                continue
+            try:
+                pts.append((dt, float(pt["power"])))
+            except (TypeError, ValueError):
+                continue
+        return pts
+
+    bat_pts = _window_points("pBat")
+    soc_pts = _window_points("soc")
+    minutes = max(0.0, (end_utc - start_utc).total_seconds() / 60.0)
+    soc_end_pct = round(soc_pts[-1][1], 1) if soc_pts else None
+
+    if bat_pts and minutes > 0.0:
+        # SEMS+ pBat > 0 means battery discharging; clamp negative (charging) values to 0.
+        discharge_kw = np.array([max(0.0, val) for _, val in bat_pts], dtype=np.float64)
+        energy_kwh = float(np.mean(discharge_kw)) * (minutes / 60.0)
+        if energy_kwh > 0.0:
+            return round(min(battery_capacity_kwh, energy_kwh), 3), soc_end_pct
+
+    # Fallback: SoC delta if battery power telemetry was zero while SoC actually dropped.
+    if len(soc_pts) >= 2:
+        soc_drop = max(0.0, soc_pts[0][1] - soc_pts[-1][1])
+        if soc_drop > 0.0:
+            return round(min(battery_capacity_kwh, (soc_drop / 100.0) * battery_capacity_kwh), 3), soc_end_pct
+
+    load_pts = _window_points("pConsum")
+    pv_pts = _window_points("pSystem")
+    if load_pts and minutes > 0.0:
+        mean_load = float(np.mean([max(0.0, v) for _, v in load_pts]))
+        mean_pv = float(np.mean([max(0.0, v) for _, v in pv_pts])) if pv_pts else 0.0
+        net_bat_kw = max(0.0, mean_load - mean_pv)
+        return round(min(battery_capacity_kwh, net_bat_kw * (minutes / 60.0)), 3), soc_end_pct
+
+    return None, soc_end_pct
+
+
 def alarm_outage_events(
     alarms: Sequence[SEMSAlarmEventDTO],
     samples: Sequence[TelemetrySample],
     *,
     now: datetime | None = None,
+    sems_curves: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[OutageEventOut]:
     """
     Converts SEMS+ `is_grid_loss` alarms lasting >= `MIN_OUTAGE_MINUTES` into `OutageEventOut`.
 
-    When telemetry samples overlap `[started_at, ended_at]`, enriches `energy_kwh` and
-    `soc_end_pct` from those samples; otherwise keeps exact alarm timestamps with `0.0` / `None`.
+    When telemetry samples overlap `[started_at, ended_at]`, enriches `energy_kwh` (actual battery
+    discharge, falling back to net load minus solar) and `soc_end_pct` from those samples.
+    When local samples are absent, enriches from SEMS+ intraday curves (`sems_curves`) if provided;
+    otherwise keeps exact alarm timestamps with `energy_kwh=None` and `soc_end_pct=None` (never a
+    misleading `0.0 kWh`).
     """
     ref_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     ordered_samples = sorted(samples, key=lambda s: s.recorded_at)
@@ -221,17 +300,27 @@ def alarm_outage_events(
         if minutes < MIN_OUTAGE_MINUTES:
             continue
 
-        run = [s for s in ordered_samples if start_utc <= s.recorded_at.astimezone(timezone.utc) <= end_utc]
-        if run:
-            mean_load_kw = float(np.mean([s.load_power_w for s in run])) / 1000.0
-            energy_kwh = round(mean_load_kw * minutes / 60.0, 3)
-            soc_end_pct: float | None = round(run[-1].battery_soc_pct, 1)
-        else:
-            energy_kwh = 0.0
-            soc_end_pct = None
-
         start_local = start_utc.astimezone(PKT_TZ)
         end_local = end_utc.astimezone(PKT_TZ)
+
+        run = [s for s in ordered_samples if start_utc <= s.recorded_at.astimezone(timezone.utc) <= end_utc]
+        energy_kwh: float | None = None
+        soc_end_pct: float | None = None
+
+        if run:
+            # TelemetrySample.battery_power_w is negative when discharging.
+            bat_dis_kw = float(np.mean([max(0.0, -s.battery_power_w) for s in run])) / 1000.0
+            if bat_dis_kw > 0.0:
+                energy_kwh = round(bat_dis_kw * minutes / 60.0, 3)
+            else:
+                net_load_kw = float(np.mean([max(0.0, s.load_power_w - s.pv_power_w) for s in run])) / 1000.0
+                energy_kwh = round(net_load_kw * minutes / 60.0, 3)
+            soc_end_pct = round(run[-1].battery_soc_pct, 1)
+        elif sems_curves:
+            day_curve = sems_curves.get(start_local.date().isoformat())
+            if day_curve:
+                energy_kwh, soc_end_pct = sems_curve_outage_energy(day_curve, start_utc, end_utc)
+
         out.append(
             OutageEventOut(
                 date=start_local.date().isoformat(),

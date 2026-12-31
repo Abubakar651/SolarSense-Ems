@@ -2,24 +2,44 @@
 
 import { CountUp } from '@/components/ui/count-up';
 import { KpiCard } from '@/components/ui/kpi-card';
-import { backupHours } from '@/lib/backup-hours';
+import { useInverterReading } from '@/features/dashboard/use-inverter-reading';
+import { realBackupEstimate } from '@/lib/backup-hours';
 import { useSampleClock } from '@/providers/sample-clock-provider';
 import type { DayPlan } from '@/types/domain/energy';
+import type { InverterReading } from '@/types/domain/inverter';
 
-/** Hours the battery could carry the home right now (follows the sample clock). */
-export function BackupKpi({ plan }: { plan: DayPlan }) {
+interface BackupKpiProps {
+  plan: DayPlan;
+  initialReading?: InverterReading | null;
+  readInverter?: () => Promise<InverterReading>;
+}
+
+const NOOP_READ = async (): Promise<InverterReading> => ({
+  status: 'offline',
+  message: 'Inverter offline',
+});
+
+/** Hours the battery could carry the home right now (live SEMS+ telemetry when online). */
+export function BackupKpi({ plan, initialReading = null, readInverter }: BackupKpiProps) {
   const { hour } = useSampleClock();
+  const reading = useInverterReading(initialReading, readInverter ?? NOOP_READ);
+  const offline = reading?.status === 'offline';
+  const est = realBackupEstimate(plan, hour, reading);
 
   return (
     <KpiCard
       label="Backup time now"
       value={
-        <>
-          <CountUp value={backupHours(plan, hour)} />
-          <small>hours</small>
-        </>
+        offline ? (
+          <span aria-label="Not available">—</span>
+        ) : (
+          <>
+            <CountUp value={est.hours} />
+            <small>hours</small>
+          </>
+        )
       }
-      sub="At your current usage"
+      sub={offline ? 'Inverter offline' : est.sub}
     />
   );
 }

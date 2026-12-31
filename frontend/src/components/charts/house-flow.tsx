@@ -62,11 +62,11 @@ for (let r = 0; r < PANEL_ROWS; r++) {
 }
 
 const HOTSPOTS: readonly FlowHotspotDef[] = [
-  { id: 'grid', label: 'LESCO Grid', left: 4, top: 6, width: 17, height: 68, placement: 'right' },
-  { id: 'solar', label: 'Solar Array', left: 29, top: 4, width: 41, height: 42, placement: 'bottom' },
-  { id: 'inverter', label: 'GoodWe Inverter', left: 41.5, top: 53, width: 7.5, height: 12.5, placement: 'right' },
-  { id: 'battery', label: 'LiFePO4 Battery', left: 50, top: 54, width: 9, height: 39, placement: 'left' },
-  { id: 'home', label: 'Home Load', left: 27, top: 72, width: 20, height: 22, placement: 'right' },
+  { id: 'grid', label: 'LESCO Grid', left: 6.25, top: 6.7, width: 13.1, height: 70.0, placement: 'right' },
+  { id: 'solar', label: 'Solar Array', left: 26.25, top: 5.0, width: 43.75, height: 43.9, placement: 'bottom' },
+  { id: 'inverter', label: 'GoodWe Inverter', left: 41.4, top: 52.5, width: 7.5, height: 13.9, placement: 'right' },
+  { id: 'battery', label: 'LiFePO4 Battery', left: 49.4, top: 53.3, width: 9.1, height: 41.1, placement: 'left' },
+  { id: 'home', label: 'Home Load', left: 27.2, top: 54.4, width: 13.1, height: 40.0, placement: 'right' },
 ];
 
 const CONNECTED_NODES: Record<FlowNodeId, readonly FlowNodeId[]> = {

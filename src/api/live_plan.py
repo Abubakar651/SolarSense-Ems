@@ -15,22 +15,26 @@ the weather API and the long history query are not hit per request.
 from __future__ import annotations
 
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 import uuid
 
 import httpx
+import numpy as np
 from starlette.concurrency import run_in_threadpool
 
 from src.api.site_sizing import to_station_scale
 from src.api.telemetry_history import month_to_date_flows
 from src.api.user_site import UserSite
 from src.data_engineering.feature_store import EMSDataRepository
+from src.data_engineering.goodwe_cloud_reader import SEMSAlarmEventDTO
 from src.data_engineering.month_to_date import MonthToDateFlowsDTO
 from src.forecast.live_forecast import (
     HISTORY_HOURS,
+    HORIZON_HOURS,
+    OUTAGE_FRACTION,
     SOC_LOOKBACK,
     IntVec,
     LiveForecast,
@@ -50,6 +54,43 @@ from src.optimizer.lesco_2026_tariff_and_dispatch import LescoCY2026TariffEngine
 
 FetchWeather = Callable[[date], Awaitable[Mapping[str, Any]]]
 LoadSamples = Callable[[uuid.UUID, datetime, datetime], list[TelemetrySample]]
+LoadAlarms = Callable[[uuid.UUID, datetime, datetime], list[SEMSAlarmEventDTO]]
+
+
+def merge_alarm_outage_mask(
+    base_mask: IntVec,
+    alarms: Sequence[SEMSAlarmEventDTO],
+    day_start: datetime,
+    now: datetime,
+) -> IntVec:
+    """
+    Merges SEMS+ `is_grid_loss` alarms into today's 24-hour outage mask so hours with a
+    logged outage (>= 15 min overlap) are reflected even when local polling had gaps.
+    """
+    if not alarms:
+        return base_mask
+    out = np.array(base_mask, dtype=np.int8, copy=True)
+    day_start_utc = day_start.astimezone(timezone.utc)
+    now_utc = now.astimezone(timezone.utc)
+    current_hour = int((now_utc - day_start_utc).total_seconds() // 3600)
+    min_overlap_sec = OUTAGE_FRACTION * 3600.0
+
+    for alarm in alarms:
+        if not alarm.is_grid_loss:
+            continue
+        a_start = alarm.started_at.astimezone(timezone.utc)
+        a_end = alarm.ended_at.astimezone(timezone.utc) if alarm.ended_at is not None else now_utc
+        if a_end <= day_start_utc or a_start > now_utc:
+            continue
+        for h in range(min(HORIZON_HOURS, current_hour + 1)):
+            h_start = day_start_utc + timedelta(hours=h)
+            h_end = h_start + timedelta(hours=1)
+            overlap = (min(a_end, h_end, now_utc) - max(a_start, h_start)).total_seconds()
+            if overlap >= min_overlap_sec:
+                out[h] = 1
+
+    out.setflags(write=False)
+    return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,11 +113,13 @@ class LivePlanService:
         forecast_ttl: timedelta = timedelta(minutes=30),
         max_sites: int = 256,
         tariff_engine: Optional[LescoCY2026TariffEngine] = None,
+        load_alarms: Optional[LoadAlarms] = None,
     ) -> None:
         # Only its seasonal peak windows are used, to split the month's imports.
         self._engine = tariff_engine or LescoCY2026TariffEngine()
         self._repo = repo
         self._load_samples = load_samples
+        self._load_alarms = load_alarms
         self._fetch_weather = fetch_weather
         self._clock = clock
         self._ttl = forecast_ttl
@@ -158,9 +201,18 @@ class LivePlanService:
             forecast, flows = cached
             near_today = await run_in_threadpool(self._load_samples, site.site_id, day - SOC_LOOKBACK, now)
 
+        base_mask = day_outage_mask(near_today, day, now)
+        if self._load_alarms is not None:
+            today_alarms = await run_in_threadpool(
+                self._load_alarms, site.site_id, day - timedelta(hours=2), now
+            )
+            mask = merge_alarm_outage_mask(base_mask, today_alarms, day, now)
+        else:
+            mask = base_mask
+
         return LiveDayInputs(
             forecast=forecast,
-            outage_mask=day_outage_mask(near_today, day, now),
+            outage_mask=mask,
             initial_soc=starting_soc(near_today, day),
             month_flows=flows,
         )

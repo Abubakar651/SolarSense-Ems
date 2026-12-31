@@ -4,6 +4,10 @@
   width: 100%;
   margin: 0 auto;
 }
+.flow-canvas {
+  position: relative;
+  width: 100%;
+}
 .flow-stage-house {
   max-width: 640px;
 }
@@ -207,10 +211,10 @@
 
 /* ---------- Telemetry Popover Card ---------- */
 .flow-popover {
-  position: absolute;
-  z-index: 20;
+  position: fixed;
+  z-index: 60;
   width: 296px;
-  max-width: calc(100% - 16px);
+  max-width: calc(100vw - 24px);
   background: #fff;
   border: 1px solid var(--line);
   border-top: 3px solid var(--pop-accent, var(--primary));

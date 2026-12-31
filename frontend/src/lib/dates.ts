@@ -7,10 +7,11 @@ export function shortDate(iso: string): string {
   return `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8, 10))}`;
 }
 
-/** 206 -> "3 h 26 m"; 55 -> "55 m". */
+/** 206 -> "3 h 26 m"; 55 -> "55 m"; 35.1 -> "35 m". */
 export function durationLabel(minutes: number): string {
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
+  const total = Math.max(0, Math.round(minutes));
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
   if (hours === 0) return `${rest} m`;
   return `${hours} h ${String(rest).padStart(2, '0')} m`;
 }

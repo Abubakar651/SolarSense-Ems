@@ -42,7 +42,7 @@ class OutageEventOut(BaseModel):
     start: str
     end: str
     minutes: float
-    energy_kwh: float
+    energy_kwh: float | None = None
     soc_end_pct: float | None
 
 

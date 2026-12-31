@@ -14,6 +14,7 @@ import type { DayPlan } from '@/types/domain/energy';
 import type { InverterReading } from '@/types/domain/inverter';
 import { fmt, pad } from '@/lib/format';
 import type { ActionResult } from '@/services/http/action-result';
+import type { LiveWeatherDto } from '@/services/http/dto';
 import type { AttentionItem } from '../attention';
 import type { VisionFrameVerdict } from '../actions';
 import { useInverterReading } from '../use-inverter-reading';
@@ -23,6 +24,7 @@ import { ChartLegend } from './chart-legend';
 import { ClockBadge } from './clock-badge';
 import { EnergyFlowCard } from './energy-flow-card';
 import { PanelVisionCard } from './panel-vision-card';
+import { WeatherCard } from './weather-card';
 
 const OFFLINE_VALUE = <span aria-label="Not available">—</span>;
 
@@ -36,6 +38,8 @@ interface DashboardLiveProps {
   /** When provided, renders PageHeader with a live ClockBadge reacting to inverter offline state. */
   headerTitle?: string;
   headerExtra?: ReactNode;
+  /** Live Lahore weather + 4-day forecast for the header weather widget. */
+  weather?: LiveWeatherDto | null;
 }
 
 /** Everything on the dashboard that follows the clock and the inverter. */
@@ -47,6 +51,7 @@ export function DashboardLive({
   inspectFrame,
   headerTitle,
   headerExtra,
+  weather = null,
 }: DashboardLiveProps) {
   const now = useSampleClock();
   const reading = useInverterReading(initialReading, readInverter);
@@ -63,7 +68,10 @@ export function DashboardLive({
   return (
     <>
       {headerTitle && (
-        <PageHeader title={headerTitle}>
+        <PageHeader
+          title={headerTitle}
+          actions={weather ? <WeatherCard weather={weather} /> : undefined}
+        >
           <ClockBadge sample={plan.isSample} offline={offline} />
           {headerExtra}
         </PageHeader>
@@ -129,7 +137,7 @@ export function DashboardLive({
               </>
             )
           }
-          sub={offline ? 'Inverter offline' : undefined}
+          sub={offline ? 'Inverter offline' : snap.backupSub}
         />
       </KpiStrip>
 

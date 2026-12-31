@@ -8,6 +8,7 @@ import { Icon } from '@/components/ui/icon';
 import { KpiCard, KpiStrip } from '@/components/ui/kpi-card';
 import { PageHeader } from '@/components/ui/page-header';
 import { pad } from '@/lib/format';
+import { readInverterAction } from '@/features/dashboard/actions';
 import { BackupKpi } from '@/features/outage/components/backup-kpi';
 import { RiskChart } from '@/features/outage/components/risk-chart';
 import { RISK_LABEL, riskLevel, zeroOutageData } from '@/features/outage/view-model';
@@ -20,9 +21,10 @@ const SMALL_ICON = { width: 14, height: 14 } as const;
 const RISK_BADGE = { 0: 'b-ok', 1: 'b-warn', 2: 'b-bad' } as const;
 
 export default async function OutagePage() {
-  const { energy, outage } = getServices();
+  const { energy, outage, inverter } = getServices();
   const [planResult, result] = await Promise.all([energy.getDayPlan(), outage.getOutage()]);
   const plan = planResult.status === 'ready' ? planResult.plan : null;
+  const initialReading = plan !== null && !plan.isSample ? await inverter.getLive() : null;
   const data = result.status === 'ready' ? result.data : zeroOutageData();
   const levels = data.riskByHour.map(riskLevel);
   const busiestHour = data.riskByHour.indexOf(Math.max(...data.riskByHour));
@@ -78,7 +80,11 @@ export default async function OutagePage() {
         {plan === null ? (
           <KpiCard label="Backup time now" value="—" sub="Today’s plan isn’t ready yet" />
         ) : (
-          <BackupKpi plan={plan} />
+          <BackupKpi
+            plan={plan}
+            initialReading={initialReading}
+            readInverter={readInverterAction}
+          />
         )}
         <KpiCard
           label="Outages this month"

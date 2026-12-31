@@ -69,7 +69,7 @@ export interface OutageHistoryDto {
     start: string;
     end: string;
     minutes: number;
-    energy_kwh: number;
+    energy_kwh: number | null;
     soc_end_pct: number | null;
   }[];
   /** Last day of the station's recorded dataset (station site only) and of this site's own log. */
@@ -151,6 +151,32 @@ export interface RainForecastDto {
   days_until_rain: number | null;
   threshold_mm: number;
   horizon_days: number;
+}
+
+/** GET /api/weather: Live Lahore weather (Open-Meteo primary, GoodWe SEMS+ fallback). */
+export interface LiveWeatherDto {
+  location: string;
+  source: string;
+  condition: string;
+  icon: string;
+  temp_c: number;
+  temp_min_c: number;
+  temp_max_c: number;
+  wind_kmh: number;
+  humidity_pct: number;
+  sunrise: string;
+  sunset: string;
+  cloud_cover_pct: number | null;
+  ghi_wm2: number | null;
+  updated_at: string;
+  forecasts: {
+    date: string;
+    day_label: string;
+    condition: string;
+    icon: string;
+    temp_min_c: number;
+    temp_max_c: number;
+  }[];
 }
 
 /** GET /api/dates (public). */

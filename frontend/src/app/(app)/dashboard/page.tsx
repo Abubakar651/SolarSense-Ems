@@ -6,6 +6,7 @@ import { zeroDayPlan } from '@/features/dashboard/view-model';
 import { CollectingBadge } from '@/features/history/components/collecting-badge';
 import { firstName, greetingForHour, hourInKarachi } from '@/features/dashboard/greeting';
 import { getServices } from '@/services';
+import { fetchLiveWeather } from '@/services/repositories/insights.http';
 
 export const metadata: Metadata = { title: 'Dashboard' };
 
@@ -14,11 +15,12 @@ const PLAN_UNAVAILABLE_MESSAGE =
 
 export default async function DashboardPage() {
   const { account, energy, panels, outage, inverter } = getServices();
-  const [user, planResult, soiling, outageData] = await Promise.all([
+  const [user, planResult, soiling, outageData, weather] = await Promise.all([
     account.getMe(),
     energy.getDayPlan(),
     panels.getSoiling(),
     outage.getOutage(),
+    fetchLiveWeather(),
   ]);
   const title = `${greetingForHour(hourInKarachi(new Date()))}, ${firstName(user.name)}`;
   const ready = planResult.status === 'ready';
@@ -35,6 +37,7 @@ export default async function DashboardPage() {
         readInverter={readInverterAction}
         inspectFrame={inspectVideoFrameAction}
         headerTitle={title}
+        weather={weather}
         headerExtra={
           !ready ? (
             <CollectingBadge

@@ -172,8 +172,8 @@ describe('dashboardSnapshot with the inverter', () => {
       { hour: 20, minute: 0 },
       reading({ batterySocPct: 50, houseConsumptionW: 1000 }),
     );
-    // (0.5 × 5.12 − 0.768) × 0.95 / 1.0
-    expect(snap.backupHours).toBe('1.7');
+    // (0.5 × 5.12 − 0.768) × 0.95 / (1.0 + 0.06 standby)
+    expect(snap.backupHours).toBe('1.6');
   });
 
   it("uses the plan's usage for the backup when the inverter reports no load", () => {

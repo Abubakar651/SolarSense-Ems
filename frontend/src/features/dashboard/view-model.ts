@@ -1,4 +1,4 @@
-import { backupHours, backupHoursAt } from '@/lib/backup-hours';
+import { realBackupEstimate } from '@/lib/backup-hours';
 import { todayInKarachi } from '@/lib/freshness';
 import { pad } from '@/lib/format';
 import type { FlowDetailContext } from '@/components/charts/flow-details';
@@ -25,6 +25,7 @@ export interface DashboardSnapshot {
   soc: number;
   batterySub: string;
   backupHours: string;
+  backupSub: string;
   /** "2h 18m" until the peak window, "Now" while it lasts, "Ended" after it. */
   peakCountdown: string;
   peakNote: string;
@@ -135,6 +136,7 @@ export function dashboardSnapshot(
         : 'Now';
   // plan.soc[h] is the level at the end of hour h, so the level as the peak starts ends the hour before.
   const socAtPeak = plan.soc[plan.peakStartHour - 1] ?? soc;
+  const backup = realBackupEstimate(plan, hour, reading);
 
   return {
     source,
@@ -147,13 +149,10 @@ export function dashboardSnapshot(
     exportKw,
     soc,
     batterySub: batterySubOf(power, source),
-    // A load the inverter didn't report (0 W) can't size the backup; use the plan's usage for the hour.
-    backupHours:
-      source === 'live'
-        ? backupHoursAt(plan, soc, loadKw > 0 ? loadKw : (plan.load[hour] as number))
-        : backupHours(plan, hour),
+    backupHours: backup.hours,
+    backupSub: backup.sub,
     peakCountdown,
-    peakNote: peakNoteOf(plan, soc, socAtPeak, minutesToPeak, peakOver),
+    peakNote: peakNoteOf(plan, soc, socAtPeak, minutesToPeak, peakOver, source),
     flowSummary: flowSummaryOf(power, source),
   };
 }
@@ -164,10 +163,15 @@ function peakNoteOf(
   socAtPeak: number,
   minutesToPeak: number,
   peakOver: boolean,
+  source: NowSource,
 ): string {
+  if (source === 'offline') return 'Inverter offline — live battery level unavailable.';
   if (peakOver) return `Today's peak hours have ended. Battery at ${soc}%.`;
   if (minutesToPeak <= 0) return `Peak hours have started. Battery at ${soc}%.`;
   if (soc >= 100) return 'Battery is full and ready for the evening peak.';
+  if (source === 'live') {
+    return `Battery at ${soc}% now · plan targets ${socAtPeak}% by ${pad(plan.peakStartHour)}:00.`;
+  }
   return `Battery should reach about ${socAtPeak}% by ${pad(plan.peakStartHour)}:00.`;
 }
 

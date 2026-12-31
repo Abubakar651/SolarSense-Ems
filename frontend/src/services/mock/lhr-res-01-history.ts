@@ -94,7 +94,7 @@ export type OutageRecord = readonly [
   start: string,
   end: string,
   minutes: number,
-  kwh: number,
+  kwh: number | null,
   socStart: number | null,
   socEnd: number | null,
 ];

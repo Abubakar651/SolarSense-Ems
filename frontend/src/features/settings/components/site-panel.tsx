@@ -34,17 +34,21 @@ export function SitePanel({ site }: { site: SettingsData['site'] }) {
           <input className="input" id="s-sn" value={site.serial} readOnly />
         </div>
       </div>
-      <SettingsText
-        id="s-host"
-        label="Inverter IP address"
-        inputMode="decimal"
-        numeric
-        autoComplete="off"
-        placeholder="192.168.1.50"
-        hint="Local network address. Leave blank to disconnect."
-      />
-      <ToastButton className="btn btn-secondary" message="Reconnecting to inverter…">
-        Reconnect inverter
+      <div className="field">
+        <label htmlFor="s-cloud">Telemetry connection</label>
+        <input
+          className="input"
+          id="s-cloud"
+          value="GoodWe SEMS+ Cloud (automatic sync)"
+          readOnly
+        />
+        <div className="hint">
+          Live power flow, battery diagnostics, and outage alarms sync automatically via GoodWe
+          SEMS+ cloud using your inverter serial number. No local LAN IP is required.
+        </div>
+      </div>
+      <ToastButton className="btn btn-secondary" message="Refreshing GoodWe SEMS+ cloud telemetry…">
+        Refresh cloud sync
       </ToastButton>
     </div>
   );

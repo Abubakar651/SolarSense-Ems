@@ -7,6 +7,7 @@ import { apiFetch, apiGet } from '../http/client';
 import type {
   DateBoundsDto,
   EnergyHistoryDto,
+  LiveWeatherDto,
   OutageHistoryDto,
   RainForecastDto,
   SoilingHistoryDto,
@@ -36,7 +37,12 @@ export function toMonthlyMeters(dto: EnergyHistoryDto): MonthlyMeter[] {
       purchasedKwh: m.purchased_kwh,
       soldKwh: m.sold_kwh,
     };
-    if (m.month === recordedMonth) return { ...meter, lastDay: dayOf(recordedThrough) };
+    if (m.month === recordedMonth) {
+      const monthDays = dto.daily.filter((d) => d.date.startsWith(m.month));
+      const maxDailyDay =
+        monthDays.length > 0 ? dayOf(monthDays[monthDays.length - 1]!.date) : 0;
+      return { ...meter, lastDay: Math.max(dayOf(recordedThrough), maxDailyDay) };
+    }
     if (m.month < recordedMonth) return meter;
     const logged = dto.daily.filter((d) => d.date.startsWith(m.month) && d.date > recordedThrough);
     const first = logged[0];
@@ -114,6 +120,13 @@ export const fetchEnergyHistory = cache(() => apiGet<EnergyHistoryDto>('/api/ins
 export const fetchOutageHistory = cache(() => apiGet<OutageHistoryDto>('/api/insights/outages'));
 export const fetchSoilingHistory = cache(() => apiGet<SoilingHistoryDto>('/api/insights/soiling'));
 export const fetchRainForecast = cache(() => apiGet<RainForecastDto>('/api/insights/rain'));
+export const fetchLiveWeather = cache(async (): Promise<LiveWeatherDto | null> => {
+  try {
+    return await apiGet<LiveWeatherDto>('/api/weather');
+  } catch {
+    return null;
+  }
+});
 
 /**
  * The latest full day in the hourly dataset. The plan and the daily brief replay this day, because the

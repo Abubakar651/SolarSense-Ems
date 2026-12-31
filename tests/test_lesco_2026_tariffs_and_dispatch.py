@@ -46,14 +46,14 @@ def optimizer_2026(engine_2026: LescoCY2026TariffEngine) -> Lesco2026BatteryDisp
 def test_config_2026_parsing_and_immutability(engine_2026: LescoCY2026TariffEngine) -> None:
     """Verifies that docs/lesco_residential_tariffs_config_2026.json parses into frozen DTOs."""
     cfg = engine_2026.config
-    assert cfg.version == "2026-10-29"
+    assert cfg.version == "2026-12-31"
     assert cfg.effective_date == "2026-02-12"
     assert cfg.tou_peak_rate_pkr_per_kwh == Decimal("46.85")
     assert cfg.tou_off_peak_rate_pkr_per_kwh == Decimal("34.53")
     assert cfg.tou_fixed_charge_pkr_per_kw_month == Decimal("675.00")
     assert cfg.tou_fc_surcharge_pkr_per_kwh == Decimal("3.23")
-    assert cfg.qta_rate_pkr_per_kwh == Decimal("0.5194")
-    assert cfg.fca_rate_pkr_per_kwh == Decimal("1.1086")
+    assert cfg.qta_rate_pkr_per_kwh == Decimal("1.1948")
+    assert cfg.fca_rate_pkr_per_kwh == Decimal("2.86")
     assert cfg.naepp_export_rate_pkr_per_kwh == Decimal("8.13")
     assert cfg.nappp_grandfathered_rate_pkr_per_kwh == Decimal("25.32")
     assert cfg.ptv_fee_pkr == Decimal("0.00")
@@ -84,20 +84,20 @@ def test_worked_example_1_unprotected_350_kwh_exact_paisa(engine_2026: LescoCY20
     assert bill_no_ed.slab_id == "unprotected_301_400"
     assert bill_no_ed.variable_energy_charges_pkr == Decimal("12761.00")
     assert bill_no_ed.fixed_charges_pkr == Decimal("800.00")
-    assert bill_no_ed.qta_pkr == Decimal("181.79")
+    assert bill_no_ed.qta_pkr == Decimal("418.18")
     assert bill_no_ed.fc_surcharge_pkr == Decimal("1130.50")
     assert bill_no_ed.electricity_duty_current_pkr == Decimal("0.00")
-    assert bill_no_ed.current_pre_gst_subtotal_pkr == Decimal("14873.29")
-    assert bill_no_ed.gst_on_current_bill_pkr == Decimal("2677.19")
-    assert bill_no_ed.fpa_base_pkr == Decimal("443.44")
+    assert bill_no_ed.current_pre_gst_subtotal_pkr == Decimal("15109.68")
+    assert bill_no_ed.gst_on_current_bill_pkr == Decimal("2719.74")
+    assert bill_no_ed.fpa_base_pkr == Decimal("1144.00")
     assert bill_no_ed.ed_on_fpa_pkr == Decimal("0.00")
-    assert bill_no_ed.gst_on_fpa_pkr == Decimal("79.82")
-    assert bill_no_ed.ed_and_gst_on_fpa_pkr == Decimal("79.82")
+    assert bill_no_ed.gst_on_fpa_pkr == Decimal("205.92")
+    assert bill_no_ed.ed_and_gst_on_fpa_pkr == Decimal("205.92")
     assert bill_no_ed.ptv_fee_pkr == Decimal("0.00")
     assert str(bill_no_ed.ptv_fee_pkr) == "0.00"
     assert bill_no_ed.section_235_income_tax_pkr == Decimal("0.00")
-    assert bill_no_ed.total_payable_pkr == Decimal("18073.74")
-    assert bill_no_ed.total_payable_rounded_rupee_pkr == Decimal("18074")
+    assert bill_no_ed.total_payable_pkr == Decimal("19179.34")
+    assert bill_no_ed.total_payable_rounded_rupee_pkr == Decimal("19179")
 
     # Case B: With 1.5% Electricity Duty Enabled
     bill_with_ed = engine_2026.calculate_monthly_bill(
@@ -111,18 +111,18 @@ def test_worked_example_1_unprotected_350_kwh_exact_paisa(engine_2026: LescoCY20
 
     assert bill_with_ed.variable_energy_charges_pkr == Decimal("12761.00")
     assert bill_with_ed.fixed_charges_pkr == Decimal("800.00")
-    assert bill_with_ed.qta_pkr == Decimal("181.79")
+    assert bill_with_ed.qta_pkr == Decimal("418.18")
     assert bill_with_ed.fc_surcharge_pkr == Decimal("1130.50")
-    assert bill_with_ed.electricity_duty_current_pkr == Decimal("194.14")
-    assert bill_with_ed.current_pre_gst_subtotal_pkr == Decimal("15067.43")
-    assert bill_with_ed.gst_on_current_bill_pkr == Decimal("2712.14")
-    assert bill_with_ed.fpa_base_pkr == Decimal("443.44")
-    assert bill_with_ed.ed_on_fpa_pkr == Decimal("6.65")
-    assert bill_with_ed.gst_on_fpa_pkr == Decimal("81.02")
-    assert bill_with_ed.ed_and_gst_on_fpa_pkr == Decimal("87.67")
+    assert bill_with_ed.electricity_duty_current_pkr == Decimal("197.69")
+    assert bill_with_ed.current_pre_gst_subtotal_pkr == Decimal("15307.37")
+    assert bill_with_ed.gst_on_current_bill_pkr == Decimal("2755.33")
+    assert bill_with_ed.fpa_base_pkr == Decimal("1144.00")
+    assert bill_with_ed.ed_on_fpa_pkr == Decimal("17.16")
+    assert bill_with_ed.gst_on_fpa_pkr == Decimal("209.01")
+    assert bill_with_ed.ed_and_gst_on_fpa_pkr == Decimal("226.17")
     assert bill_with_ed.section_235_income_tax_pkr == Decimal("0.00")
-    assert bill_with_ed.total_payable_pkr == Decimal("18310.68")
-    assert bill_with_ed.total_payable_rounded_rupee_pkr == Decimal("18311")
+    assert bill_with_ed.total_payable_pkr == Decimal("19432.87")
+    assert bill_with_ed.total_payable_rounded_rupee_pkr == Decimal("19433")
 
 
 # =====================================================================
@@ -154,17 +154,17 @@ def test_worked_example_2_tou_500_kwh_exact_paisa(engine_2026: LescoCY2026Tariff
     assert filer_no_ed.off_peak_energy_charges_pkr == Decimal("13121.40")
     assert filer_no_ed.variable_energy_charges_pkr == Decimal("18743.40")
     assert filer_no_ed.fixed_charges_pkr == Decimal("3375.00")
-    assert filer_no_ed.qta_pkr == Decimal("259.70")
+    assert filer_no_ed.qta_pkr == Decimal("597.40")
     assert filer_no_ed.fc_surcharge_pkr == Decimal("1615.00")
     assert filer_no_ed.electricity_duty_current_pkr == Decimal("0.00")
-    assert filer_no_ed.current_pre_gst_subtotal_pkr == Decimal("23993.10")
-    assert filer_no_ed.gst_on_current_bill_pkr == Decimal("4318.76")
-    assert filer_no_ed.fpa_base_pkr == Decimal("665.16")
-    assert filer_no_ed.ed_and_gst_on_fpa_pkr == Decimal("119.73")
-    assert filer_no_ed.subtotal_before_income_tax_pkr == Decimal("29096.75")
+    assert filer_no_ed.current_pre_gst_subtotal_pkr == Decimal("24330.80")
+    assert filer_no_ed.gst_on_current_bill_pkr == Decimal("4379.54")
+    assert filer_no_ed.fpa_base_pkr == Decimal("1716.00")
+    assert filer_no_ed.ed_and_gst_on_fpa_pkr == Decimal("308.88")
+    assert filer_no_ed.subtotal_before_income_tax_pkr == Decimal("30735.22")
     assert filer_no_ed.section_235_income_tax_pkr == Decimal("0.00")
-    assert filer_no_ed.total_payable_pkr == Decimal("29096.75")
-    assert filer_no_ed.total_payable_rounded_rupee_pkr == Decimal("29097")
+    assert filer_no_ed.total_payable_pkr == Decimal("30735.22")
+    assert filer_no_ed.total_payable_rounded_rupee_pkr == Decimal("30735")
 
     # 2. ATL Filer with 1.5% ED
     filer_with_ed = engine_2026.calculate_monthly_bill(
@@ -176,16 +176,16 @@ def test_worked_example_2_tou_500_kwh_exact_paisa(engine_2026: LescoCY2026Tariff
         include_electricity_duty=True,
         is_atl_filer=True,
     )
-    assert filer_with_ed.electricity_duty_current_pkr == Decimal("285.05")
-    assert filer_with_ed.current_pre_gst_subtotal_pkr == Decimal("24278.15")
-    assert filer_with_ed.gst_on_current_bill_pkr == Decimal("4370.07")
-    assert filer_with_ed.ed_on_fpa_pkr == Decimal("9.98")
-    assert filer_with_ed.gst_on_fpa_pkr == Decimal("121.53")
-    assert filer_with_ed.ed_and_gst_on_fpa_pkr == Decimal("131.51")
-    assert filer_with_ed.subtotal_before_income_tax_pkr == Decimal("29444.89")
+    assert filer_with_ed.electricity_duty_current_pkr == Decimal("290.11")
+    assert filer_with_ed.current_pre_gst_subtotal_pkr == Decimal("24620.91")
+    assert filer_with_ed.gst_on_current_bill_pkr == Decimal("4431.76")
+    assert filer_with_ed.ed_on_fpa_pkr == Decimal("25.74")
+    assert filer_with_ed.gst_on_fpa_pkr == Decimal("313.51")
+    assert filer_with_ed.ed_and_gst_on_fpa_pkr == Decimal("339.25")
+    assert filer_with_ed.subtotal_before_income_tax_pkr == Decimal("31107.92")
     assert filer_with_ed.section_235_income_tax_pkr == Decimal("0.00")
-    assert filer_with_ed.total_payable_pkr == Decimal("29444.89")
-    assert filer_with_ed.total_payable_rounded_rupee_pkr == Decimal("29445")
+    assert filer_with_ed.total_payable_pkr == Decimal("31107.92")
+    assert filer_with_ed.total_payable_rounded_rupee_pkr == Decimal("31108")
 
     # 3. Non-Filer without ED (+7.5% Sec 235 IT on >= Rs 25,000)
     non_filer_no_ed = engine_2026.calculate_monthly_bill(
@@ -197,10 +197,10 @@ def test_worked_example_2_tou_500_kwh_exact_paisa(engine_2026: LescoCY2026Tariff
         include_electricity_duty=False,
         is_atl_filer=False,
     )
-    assert non_filer_no_ed.subtotal_before_income_tax_pkr == Decimal("29096.75")
-    assert non_filer_no_ed.section_235_income_tax_pkr == Decimal("2182.26")
-    assert non_filer_no_ed.total_payable_pkr == Decimal("31279.01")
-    assert non_filer_no_ed.total_payable_rounded_rupee_pkr == Decimal("31279")
+    assert non_filer_no_ed.subtotal_before_income_tax_pkr == Decimal("30735.22")
+    assert non_filer_no_ed.section_235_income_tax_pkr == Decimal("2305.14")
+    assert non_filer_no_ed.total_payable_pkr == Decimal("33040.36")
+    assert non_filer_no_ed.total_payable_rounded_rupee_pkr == Decimal("33040")
 
     # 4. Non-Filer with 1.5% ED (+7.5% Sec 235 IT on >= Rs 25,000)
     non_filer_with_ed = engine_2026.calculate_monthly_bill(
@@ -212,10 +212,10 @@ def test_worked_example_2_tou_500_kwh_exact_paisa(engine_2026: LescoCY2026Tariff
         include_electricity_duty=True,
         is_atl_filer=False,
     )
-    assert non_filer_with_ed.subtotal_before_income_tax_pkr == Decimal("29444.89")
-    assert non_filer_with_ed.section_235_income_tax_pkr == Decimal("2208.37")
-    assert non_filer_with_ed.total_payable_pkr == Decimal("31653.26")
-    assert non_filer_with_ed.total_payable_rounded_rupee_pkr == Decimal("31653")
+    assert non_filer_with_ed.subtotal_before_income_tax_pkr == Decimal("31107.92")
+    assert non_filer_with_ed.section_235_income_tax_pkr == Decimal("2333.09")
+    assert non_filer_with_ed.total_payable_pkr == Decimal("33441.01")
+    assert non_filer_with_ed.total_payable_rounded_rupee_pkr == Decimal("33441")
 
 
 # =====================================================================
@@ -354,19 +354,19 @@ def test_prosumer_regulations_2026_eligibility_and_settlement(engine_2026: Lesco
     assert elig_1ph.is_eligible is False
     assert len(elig_1ph.violations) == 2
 
-    # All-in marginal rates: (base + 3.23 FC + 0.5194 QTA + 1.1086 FCA) * 1.18 GST
+    # All-in marginal rates (Dec 2026 Q3 QTA + FFCA): (base + 3.23 FC + 1.1948 QTA + 2.86 FFCA) * 1.18 GST
     peak_all_in, off_all_in = engine_2026.get_all_in_tou_marginal_rates_pkr(
         include_electricity_duty=False, include_fpa_marginal=True
     )
-    assert peak_all_in == Decimal("61.02")
-    assert off_all_in == Decimal("46.48")
+    assert peak_all_in == Decimal("63.88")
+    assert off_all_in == Decimal("49.34")
     assert peak_all_in - off_all_in == Decimal("14.54")  # Exact 12.32 * 1.18 Peak-to-Off-Peak spread!
 
     peak_no_fpa, off_no_fpa = engine_2026.get_all_in_tou_marginal_rates_pkr(
         include_electricity_duty=False, include_fpa_marginal=False
     )
-    assert peak_no_fpa == Decimal("59.71")
-    assert off_no_fpa == Decimal("45.17")
+    assert peak_no_fpa == Decimal("60.50")
+    assert off_no_fpa == Decimal("45.97")
 
     # Compare New Prosumer (NET_BILLING_2026) vs Grandfathered (GRANDFATHERED_NET_METERING)
     # 100 kWh Peak import, 300 kWh Off-Peak import, 450 kWh Solar Export

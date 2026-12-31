@@ -5,7 +5,7 @@
     "regulator": "National Electric Power Regulatory Authority (NEPRA)",
     "jurisdiction": "Lahore, Punjab, Pakistan",
     "currency": "PKR (Rs)",
-    "as_of_date": "2026-10-29",
+    "as_of_date": "2026-12-31",
     "tariff_regime": "Calendar Year 2026 (Rebased 2026-01-01, Rationalized 2026-02-12)",
     "latest_governing_notifications": {
       "base_tariff_and_fixed_charges": {
@@ -321,7 +321,9 @@
   "topic_C_bill_components_and_taxes": {
     "fuel_price_adjustment_fpa": {
       "billing_lag_months": 2,
-      "basis": "Billed on units consumed 2 months prior (e.g., Oct 2026 bill charges Aug 2026 FCA on Aug 2026 kWh)",
+      "basis": "Billed on units consumed 2 months prior (or FFCA control-period rate during Dec 2026-Feb 2027)",
+      "active_rate_pkr_per_kwh": 2.86,
+      "active_sro": "S.R.O. 2353(I)/2026 dated 2026-12-08 (Oct-Dec 2026 FFCA billed Dec 2026-Feb 2027)",
       "october_2026_bill_rate_pkr_per_kwh": 1.1086,
       "october_2026_sro": "S.R.O. 1754(I)/2026 dated 2026-10-07 (for Aug 2026 FCA)",
       "september_2026_bill_rate_pkr_per_kwh": 2.0581,
@@ -334,6 +336,8 @@
     },
     "quarterly_tariff_adjustment_qta": {
       "basis": "Billed on current month imported kWh",
+      "active_rate_pkr_per_kwh": 1.1948,
+      "active_sro": "NEPRA Decision dated 2026-12-05 (Q3 CY 2026 QTA billed Dec 2026-Feb 2027)",
       "sep_to_nov_2026_rate_pkr_per_kwh": 0.5194,
       "sep_to_nov_2026_sro": "S.R.O. 1501(I)/2026 dated 2026-09-07 (Q2 CY 2026 QTA)",
       "jun_to_aug_2026_rate_pkr_per_kwh": -1.9857,

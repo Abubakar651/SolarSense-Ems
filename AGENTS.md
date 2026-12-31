@@ -21,7 +21,7 @@ The platform supports two complementary operational profiles:
 * **Tariff Framework:** LESCO / NEPRA Calendar Year 2026 Residential Tariff A-1 Time-of-Use & Solar Prosumer Regulations (`S.R.O. 279(I)/2026`, `S.R.O. 251(I)/2026`, `S.R.O. 547(I)/2026`):
   * Peak ToU (Seasonal: Dec–Feb 17–21h, Mar–May 18–22h, Jun–Aug 19–23h, Sep–Nov 18–22h): **$46.85\text{ PKR/kWh}$**
   * Off-Peak (remaining 20 hours): **$34.53\text{ PKR/kWh}$**
-  * Fixed Demand Charge: **$675.00\text{ PKR/kW/month}$**; FC Surcharge: **$3.23\text{ PKR/kWh}$**; QTA: **$+0.5194\text{ PKR/kWh}$**; FCA (Aug 2026 units billed Oct 2026): **$+1.1086\text{ PKR/kWh}$**
+  * Fixed Demand Charge: **$675.00\text{ PKR/kW/month}$**; FC Surcharge: **$3.23\text{ PKR/kWh}$**; QTA (Q3 CY26, Dec 2026–Feb 2027): **$+1.1948\text{ PKR/kWh}$**; FFCA (`S.R.O. 2353(I)/2026`, Dec 2026–Feb 2027): **$+2.86\text{ PKR/kWh}$**
   * Grandfathered Net-Metering (`< 09-02-2026`): 1:1 monthly Off-Peak kWh netting + **$25.32\text{ PKR/kWh}$** NAPPP surplus buyback (or contract rate e.g. **$27.00\text{ PKR/kWh}$** per `docs/station_profile_lhr_res_01.json`)
   * New Net-Billing (`\ge 09-02-2026`): Gross billing with zero 1:1 netting; export credited at **$8.13\text{ PKR/kWh}$** NAEPP
   * Single-Phase Non-ToU (< 5 kW): Hard zero-export limiting, 200-unit Protected guardrail (preserving $10.54\text{–}13.01\text{ PKR}$ slab vs. $28.91+\text{ PKR}$ cliff)

@@ -54,14 +54,14 @@ def test_v2_bill_estimate_matches_pdf_examples(client):
         "fpa_reference_2m_prior_kwh": 400, "is_atl_filer": False,
     })
     assert r.status_code == 200
-    assert r.json()["total_payable_pkr"] == "18073.74"
-    assert r.json()["line_items"]["gst_on_current_bill_pkr"] == "2677.19"
+    assert r.json()["total_payable_pkr"] == "19179.34"
+    assert r.json()["line_items"]["gst_on_current_bill_pkr"] == "2719.74"
 
     r = client.post("/api/v2/bill/estimate", json={
         "category": "TOU_A1B", "sanctioned_load_kw": 5.0, "peak_kwh": 120, "off_peak_kwh": 380,
         "fpa_reference_2m_prior_kwh": 600, "include_electricity_duty": True, "is_atl_filer": False,
     })
-    assert r.json()["total_payable_pkr"] == "31653.26"
+    assert r.json()["total_payable_pkr"] == "33441.01"
 
     assert client.post("/api/v2/bill/estimate", json={
         "category": "BOGUS", "sanctioned_load_kw": 2.0}).status_code == 422

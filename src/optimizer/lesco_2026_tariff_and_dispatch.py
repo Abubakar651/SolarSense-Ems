@@ -13,8 +13,10 @@ Regulatory Authorities & Statutory Notifications:
   - S.R.O. 251(I)/2026 (eff. 09 Feb 2026): NEPRA Prosumer Regulations 2026 (Gross Net-Billing @ Rs 8.13/kWh)
   - S.R.O. 547(I)/2026 (eff. 31 Mar 2026): Prosumer Amendment (Grandfathered <9 Feb 2026 1:1 Off-Peak + Rs 25.32/kWh)
   - S.R.O. 1330(I)/2026 (eff. 31 Jul 2026): 2nd Amendment (<=25 kW NEPRA concurrence exemption)
-  - S.R.O. 1501(I)/2026 (Sep-Nov 2026): FY2025-26 Q4 QTA = +Rs 0.5194/kWh
-  - S.R.O. 1754(I)/2026 (Oct 2026 bills): Aug 2026 FCA/FPA = +Rs 1.1086/kWh (billed 2 months in arrears)
+  - NEPRA Decision dated 05 Dec 2026 (Dec 2026-Feb 2027): Q3 CY 2026 QTA = +Rs 1.1948/kWh
+    (supersedes S.R.O. 1501(I)/2026 Sep-Nov 2026 QTA = +Rs 0.5194/kWh)
+  - S.R.O. 2353(I)/2026 (Dec 2026-Feb 2027): Oct-Dec 2026 FFCA = +Rs 2.86/kWh
+    (supersedes S.R.O. 1754(I)/2026 Oct 2026 FCA = +Rs 1.1086/kWh)
 """
 
 from __future__ import annotations
@@ -386,8 +388,12 @@ def load_lesco_2026_config(config_path: Path = DEFAULT_CONFIG_2026_PATH) -> Lesc
         prepaid_fixed_charge_pkr_per_kw_month=_d(prepaid_raw["fixed_charge_pkr_per_kw_month"]),
         prepaid_fc_surcharge_pkr_per_kwh=_d(fc_raw["unprotected_and_tou_rate_pkr_per_kwh"]),
         seasonal_peak_windows=seasonal_windows,
-        qta_rate_pkr_per_kwh=_d(qta_raw["sep_to_nov_2026_rate_pkr_per_kwh"]),
-        fca_rate_pkr_per_kwh=_d(fpa_raw["october_2026_bill_rate_pkr_per_kwh"]),
+        qta_rate_pkr_per_kwh=_d(
+            qta_raw.get("active_rate_pkr_per_kwh", qta_raw["sep_to_nov_2026_rate_pkr_per_kwh"])
+        ),
+        fca_rate_pkr_per_kwh=_d(
+            fpa_raw.get("active_rate_pkr_per_kwh", fpa_raw["october_2026_bill_rate_pkr_per_kwh"])
+        ),
         gst_rate=_d(gst_raw["rate"]),
         electricity_duty_rate=Decimal("0.015"),
         ptv_fee_pkr=_round_pkr(_d(ptv_raw["rate_pkr_per_month"])),
@@ -903,8 +909,7 @@ class LescoCY2026TariffEngine:
     ) -> Tuple[Decimal, Decimal]:
         """
         Returns (all_in_peak_rate_pkr, all_in_off_peak_rate_pkr) per kWh for ToU A-1(b),
-        including QTA (0.5194), FC Surcharge (3.23), optional FPA (1.1086), optional 1.5% ED, and 18% GST.
-        Matches Section 5.1 of the PDF report (Rs 60.31/kWh Peak & Rs 45.77/kWh Off-Peak without ED).
+        including active QTA (1.1948), FC Surcharge (3.23), optional FFCA/FPA (2.86), optional 1.5% ED, and 18% GST.
         """
         qta = self.config.qta_rate_pkr_per_kwh
         fc = self.config.tou_fc_surcharge_pkr_per_kwh

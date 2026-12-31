@@ -65,7 +65,7 @@ export function realBackupEstimate(
     const hours = backupHoursAt(plan, soc, loadKw, data.batterySohPct);
     return {
       hours,
-      sub: `At ${loadKw.toFixed(2)} kW ${basis} · ${soc}% SoC`,
+      sub: `At ${loadKw.toFixed(2)} kW ${basis}`,
       soc,
       loadKw,
       isLive: true,
@@ -75,7 +75,7 @@ export function realBackupEstimate(
   const loadKw = plan.load[hour] as number;
   return {
     hours: backupHoursAt(plan, soc, loadKw),
-    sub: `At ${loadKw.toFixed(1)} kW planned load · ${soc}% SoC`,
+    sub: `At ${loadKw.toFixed(1)} kW planned load`,
     soc,
     loadKw,
     isLive: false,

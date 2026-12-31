@@ -1,10 +1,12 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { PlanChart } from '@/components/charts/plan-chart';
+import type { PlanActualSeries, PlanIntradayPoint } from '@/components/charts/plan-chart-svg';
 import { CardHeader } from '@/components/ui/card-header';
 import { CountUp } from '@/components/ui/count-up';
+import { Icon } from '@/components/ui/icon';
 import { KpiCard, KpiStrip } from '@/components/ui/kpi-card';
 import { PageHeader } from '@/components/ui/page-header';
 import { TodayEnergyCard } from '@/features/energy/components/today-energy-card';
@@ -14,11 +16,18 @@ import type { DayPlan } from '@/types/domain/energy';
 import type { InverterReading } from '@/types/domain/inverter';
 import { fmt, pad } from '@/lib/format';
 import type { ActionResult } from '@/services/http/action-result';
-import type { BackupEstimateDto, LiveWeatherDto } from '@/services/http/dto';
+import type { BackupEstimateDto, LiveWeatherDto, TodaySavingsDto } from '@/services/http/dto';
 import type { AttentionItem } from '../attention';
 import type { VisionFrameVerdict } from '../actions';
 import { useInverterReading } from '../use-inverter-reading';
-import { buildDashboardFlowDetail, dashboardSnapshot, dayFacts, forecastNote } from '../view-model';
+import {
+  buildDashboardFlowDetail,
+  dashboardSnapshot,
+  dayFacts,
+  forecastNote,
+  savedTodaySummary,
+  solarPeakSummary,
+} from '../view-model';
 import { AttentionList } from './attention-list';
 import { ChartLegend } from './chart-legend';
 import { ClockBadge } from './clock-badge';
@@ -27,6 +36,7 @@ import { PanelVisionCard } from './panel-vision-card';
 import { WeatherCard } from './weather-card';
 
 const OFFLINE_VALUE = <span aria-label="Not available">—</span>;
+const TODAY_SAVINGS_POLL_MS = 60_000;
 
 interface DashboardLiveProps {
   plan: DayPlan;
@@ -42,6 +52,9 @@ interface DashboardLiveProps {
   weather?: LiveWeatherDto | null;
   /** Seasonal blackout-aware TTE backup estimate from the backend. */
   backupEstimate?: BackupEstimateDto | null;
+  /** Live so-far ToU savings + hourly actuals from GET /api/insights/today-savings. */
+  initialTodaySavings?: TodaySavingsDto | null;
+  readTodaySavings?: () => Promise<TodaySavingsDto | null>;
 }
 
 /** Everything on the dashboard that follows the clock and the inverter. */
@@ -55,17 +68,78 @@ export function DashboardLive({
   headerExtra,
   weather = null,
   backupEstimate = null,
+  initialTodaySavings = null,
+  readTodaySavings,
 }: DashboardLiveProps) {
   const now = useSampleClock();
   const reading = useInverterReading(initialReading, readInverter);
+  const [todaySavings, setTodaySavings] = useState<TodaySavingsDto | null>(initialTodaySavings);
+  const [noteOpen, setNoteOpen] = useState(false);
+
+  useEffect(() => {
+    setTodaySavings(initialTodaySavings);
+  }, [initialTodaySavings]);
+
+  useEffect(() => {
+    if (plan.isSample || !readTodaySavings) return;
+    let active = true;
+    let inFlight = false;
+    const refresh = () => {
+      if (document.hidden || inFlight) return;
+      inFlight = true;
+      readTodaySavings().then(
+        (next) => {
+          inFlight = false;
+          if (active && next) setTodaySavings(next);
+        },
+        () => {
+          inFlight = false;
+        },
+      );
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) refresh();
+    };
+    const timer = window.setInterval(refresh, TODAY_SAVINGS_POLL_MS);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [plan.isSample, readTodaySavings]);
+
   const snap = dashboardSnapshot(plan, now, reading);
   const facts = dayFacts(plan);
+  const solarPeak = solarPeakSummary(plan, todaySavings);
+  const savings = savedTodaySummary(plan, now, todaySavings);
+  const chartIntraday: PlanIntradayPoint[] | null =
+    !plan.isSample && todaySavings?.is_live && (todaySavings.intraday_actuals?.length ?? 0) > 0
+      ? todaySavings.intraday_actuals!.map((p) => ({
+          time: p.time,
+          minuteOfDay: p.minute_of_day,
+          solarKw: p.solar_kw,
+          loadKw: p.load_kw,
+          gridImportKw: p.grid_import_kw,
+          socPct: p.soc_pct,
+        }))
+      : null;
+  const chartActuals: PlanActualSeries | null =
+    !plan.isSample && todaySavings?.is_live && !chartIntraday
+      ? {
+          solar: todaySavings.hourly_actuals.solar_kw,
+          load: todaySavings.hourly_actuals.load_kw,
+          soc: todaySavings.hourly_actuals.soc_pct,
+          grid: todaySavings.hourly_actuals.grid_import_kw,
+        }
+      : null;
+
   const offline = snap.source === 'offline';
   const backupHoursValue =
     !offline && backupEstimate ? backupEstimate.display_hours : snap.backupHours;
   const backupSubValue =
     !offline && backupEstimate ? backupEstimate.basis_label : snap.backupSub;
-  const baseFlowDetail = buildDashboardFlowDetail(plan, now, reading, snap, facts);
+  const baseFlowDetail = buildDashboardFlowDetail(plan, now, reading, snap, facts, todaySavings);
   const flowDetail =
     !offline && backupEstimate && baseFlowDetail.battery
       ? {
@@ -98,10 +172,10 @@ export function DashboardLive({
           value={
             <>
               <small style={{ margin: '0 4px 0 0' }}>PKR</small>
-              <CountUp value={fmt(facts.savedTodayPkr)} />
+              <CountUp value={fmt(savings.headlinePkr)} />
             </>
           }
-          sub="vs no solar or battery"
+          sub={savings.subtitle}
         />
         <KpiCard
           label="Solar now"
@@ -119,7 +193,9 @@ export function DashboardLive({
           sub={
             offline
               ? 'Inverter offline'
-              : `${snap.source === 'live' && !plan.isSample ? 'Forecast peak' : 'Peak'} ${facts.peakSolar.kw.toFixed(1)} kW at ${pad(facts.peakSolar.hour)}:00`
+              : solarPeak.isActual
+                ? `Peak ${solarPeak.kw.toFixed(2)} kW at ${solarPeak.timeLabel}`
+                : `${snap.source === 'live' && !plan.isSample ? 'Forecast peak' : 'Peak'} ${solarPeak.kw.toFixed(1)} kW at ${solarPeak.timeLabel}`
           }
         />
         <KpiCard
@@ -157,21 +233,37 @@ export function DashboardLive({
 
       <div className="plate" style={{ marginTop: 'var(--sp-4)' }}>
         <div className="plate-h">
-          <div>
+          <div className="row" style={{ gap: 10 }}>
             <h2>Today</h2>
             {note && (
-              <span className="badge b-warn" title={note}>
-                Partial history
-                <span className="sr-only">{`. ${note}`}</span>
+              <span className="badge-tip-wrap">
+                <button
+                  type="button"
+                  className="badge b-warn badge-inspectable"
+                  title={note}
+                  aria-expanded={noteOpen}
+                  onClick={() => setNoteOpen((v) => !v)}
+                  onBlur={() => setNoteOpen(false)}
+                >
+                  <Icon name="info" style={{ width: 13, height: 13 }} />
+                  <span className="badge-inspect-lbl">Partial history</span>
+                </button>
+                {noteOpen && (
+                  <div role="tooltip" className="badge-popover">
+                    {note}
+                  </div>
+                )}
               </span>
             )}
           </div>
-          <ChartLegend />
+          <ChartLegend hasActuals={Boolean(chartIntraday || chartActuals)} />
         </div>
         <PlanChart
           id="chart-dash"
           readoutId="dash-readout"
           series={plan}
+          actuals={chartActuals}
+          intraday={chartIntraday}
           now={now}
           height={{ narrow: 280, wide: 330 }}
         />

@@ -26,7 +26,9 @@ from src.api.rain_forecast import RainForecastOut, RainForecastService, RainUnav
 from src.api.site_insights import energy_for_site, outages_for_site, with_tariff
 from src.api.site_samples import SiteSampleCache
 from src.api.site_soiling import SiteSoilingService, SoilingCollectingError
+from src.api.telemetry_history import hourly_energy
 from src.api.telemetry_logger import fetch_site_telemetry, load_alarms
+from src.api.today_actuals import TodaySavingsOut, compute_today_savings
 from src.api.user_site import MySite
 from src.data_engineering.feature_store import PKT_TZ
 from src.data_engineering.goodwe_cloud_reader import SEMSAlarmEventDTO
@@ -61,6 +63,7 @@ def _site_alarms(request: Request, site: MySite, now: datetime) -> list[SEMSAlar
 
 
 _SEMS_CURVE_TODAY_TTL = timedelta(minutes=5)
+_SEMS_TODAY_SAVINGS_TTL = timedelta(seconds=60)
 _MAX_ENRICH_DATES = 7
 
 
@@ -208,6 +211,64 @@ async def get_backup_estimate(request: Request, site: MySite, now: Now) -> Backu
             is_blackout=bool(live_tel.is_blackout) if live_tel is not None else False,
             plan_load_kw=plan_load_kw,
             plan_soc_pct=plan_soc_pct,
+        )
+    )
+
+
+@router.get("/today-savings", response_model=TodaySavingsOut)
+async def get_today_savings(request: Request, site: MySite, now: Now) -> TodaySavingsOut:
+    """
+    Live cumulative PKR saved so far today (00:00 PKT -> now) split by exact seasonal
+    Peak/Off-Peak/Export marginal rates, plus 24-hour actuals for the dashboard Today chart.
+    """
+    now_utc = now.astimezone(timezone.utc)
+    now_pkt = now_utc.astimezone(PKT_TZ)
+    today_start_utc = datetime(now_pkt.year, now_pkt.month, now_pkt.day, tzinfo=PKT_TZ).astimezone(timezone.utc)
+    month_start_utc = datetime(now_pkt.year, now_pkt.month, 1, tzinfo=PKT_TZ).astimezone(timezone.utc)
+    today_iso = now_pkt.date().isoformat()
+
+    def _load_today_and_month() -> tuple[list[TelemetrySample], float]:
+        cache: SiteSampleCache = request.app.state.site_samples
+        month_samples = cache.samples(site.site_id, month_start_utc, now_utc)
+        today_samples = [s for s in month_samples if s.recorded_at.astimezone(timezone.utc) >= today_start_utc]
+        month_import_kwh = 0.0
+        if month_samples:
+            hourly_df = hourly_energy(month_samples)
+            if not hourly_df.is_empty():
+                month_import_kwh = float(hourly_df["import_kw"].sum())
+        return today_samples, month_import_kwh
+
+    today_samples, month_import_kwh = await _load(_load_today_and_month)
+
+    sems_curve: dict[str, Any] | None = None
+    reader = getattr(request.app.state, "sems_cloud_reader", None)
+    if site.is_station and reader is not None:
+        cache_entry: tuple[str, dict[str, Any], datetime] | None = getattr(
+            request.app.state, "sems_today_curve_cache", None
+        )
+        if cache_entry is not None:
+            cached_date, cached_payload, fetched_at = cache_entry
+            if cached_date == today_iso and (now_utc - fetched_at) < _SEMS_TODAY_SAVINGS_TTL:
+                sems_curve = cached_payload
+        if sems_curve is None:
+            try:
+                payload = await reader.fetch_day_power_curve(today_iso)
+                if isinstance(payload, dict) and payload.get("dataList"):
+                    sems_curve = payload
+                    request.app.state.sems_today_curve_cache = (today_iso, payload, now_utc)
+            except Exception:
+                sems_curve = None
+
+    valuation = request.app.state.site_soiling.valuation
+    return await run_in_threadpool(
+        lambda: compute_today_savings(
+            site=site,
+            samples=today_samples,
+            engine=valuation.engine,
+            now=now,
+            month_import_kwh=month_import_kwh,
+            station_export_override_pkr_per_kwh=valuation.station_export_override_pkr_per_kwh,
+            sems_curve=sems_curve,
         )
     )
 

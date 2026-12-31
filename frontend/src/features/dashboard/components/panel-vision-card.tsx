@@ -194,8 +194,9 @@ export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: 
               {liveActive && <span className="dot live" />}
               {statusLabel}
             </span>
-            <Link className="btn btn-ghost btn-sm" href="/panels">
+            <Link className="btn btn-sm cctv-health-link" href="/panels">
               Panel health
+              <Icon name="arrow" style={{ width: 14, height: 14 }} />
             </Link>
           </div>
         }
@@ -266,12 +267,13 @@ export function PanelVisionCard({ inspectFrame, videoSrc = DEFAULT_VIDEO_SRC }: 
           <div className="cctv-controls">
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className="btn btn-primary btn-sm cctv-inspect-btn"
               onClick={() => void runInspection()}
               disabled={isInspecting}
+              aria-busy={isInspecting}
             >
               <Icon name="camera" />
-              Inspect frame now
+              {isInspecting ? 'Inspecting…' : 'Inspect frame now'}
             </button>
             <button
               type="button"

@@ -215,6 +215,54 @@ a.card:hover {
 .sw.ghost {
   background: var(--tint-2);
 }
+.sw.sw-solar {
+  background: color-mix(in srgb, var(--c-solar) 26%, #fff);
+  border-top: 2px solid var(--c-solar);
+  border-radius: 2px;
+}
+.sw.sw-solar-used {
+  background: color-mix(in srgb, var(--c-solar) 55%, #fff);
+  border: 1px solid color-mix(in srgb, var(--c-solar) 80%, #92400e);
+}
+.sw.sw-dashed {
+  height: 0;
+  width: 16px;
+  border-radius: 0;
+  background: transparent;
+  border-top: 2px dashed var(--muted);
+}
+.badge-tip-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.badge-inspectable {
+  border: 0;
+  cursor: help;
+  font-family: inherit;
+}
+.badge-inspectable:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.badge-inspect-lbl {
+  border-bottom: 1px dotted currentColor;
+}
+.badge-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: min(320px, calc(100vw - 40px));
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--text);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+}
 .readout {
   font-size: 0.875rem;
   color: var(--muted);
@@ -507,6 +555,26 @@ details.alt summary {
   font-size: 1rem;
   font-weight: 600;
   margin-top: 2px;
+}
+.cctv-health-link {
+  background: var(--tint);
+  color: var(--primary);
+  border-color: var(--tint-2);
+  font-weight: 600;
+}
+.cctv-health-link:hover {
+  background: var(--tint-2);
+  border-color: var(--tint-3);
+  color: var(--primary);
+}
+.cctv-inspect-btn {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+  font-weight: 600;
+}
+.cctv-inspect-btn[disabled] {
+  opacity: 0.85;
 }
 @media (max-width: 960px) {
   .cctv-grid {

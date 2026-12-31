@@ -38,6 +38,15 @@ class EnergyRates:
 
 
 @dataclass(frozen=True, slots=True)
+class MarginalRates:
+    """All-in marginal PKR/kWh rates (Peak, Off-Peak, Export) for the site's saved tariff."""
+
+    peak_pkr_per_kwh: Decimal
+    off_peak_pkr_per_kwh: Decimal
+    export_pkr_per_kwh: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class MonthFlows:
     """One month's metered energy (kWh) and the share of it that fell in the seasonal peak window."""
 
@@ -109,6 +118,35 @@ def energy_rates(
     """The site's rates; a slab tariff's rate depends on the month's imports so far (its landing slab)."""
     return EnergyRates(
         self_consumed_pkr_per_kwh=_round_pkr(_off_peak_rate(engine, site, month_import_kwh)),
+        export_pkr_per_kwh=export_credit_rate(engine, site, station_export_override_pkr_per_kwh),
+    )
+
+
+def marginal_rates(
+    engine: LescoCY2026TariffEngine,
+    site: UserSite,
+    month_import_kwh: float,
+    station_export_override_pkr_per_kwh: float | None,
+) -> MarginalRates:
+    """
+    Returns exact all-in Peak, Off-Peak, and Export marginal rates (PKR/kWh).
+    Non-prosumer slab and prepaid sites carry equal Peak and Off-Peak rates.
+    """
+    if _regime(site) not in _PROSUMER_REGIMES and _category(site) in (
+        *_SLAB_CATEGORIES,
+        ConsumerCategory2026.PREPAID_A1C,
+    ):
+        flat = _round_pkr(_off_peak_rate(engine, site, month_import_kwh))
+        peak_rate, off_peak_rate = flat, flat
+    else:
+        peak_raw, off_peak_raw = engine.get_all_in_tou_marginal_rates_pkr(
+            include_electricity_duty=site.include_electricity_duty,
+            include_fpa_marginal=True,
+        )
+        peak_rate, off_peak_rate = _round_pkr(peak_raw), _round_pkr(off_peak_raw)
+    return MarginalRates(
+        peak_pkr_per_kwh=peak_rate,
+        off_peak_pkr_per_kwh=off_peak_rate,
         export_pkr_per_kwh=export_credit_rate(engine, site, station_export_override_pkr_per_kwh),
     )
 

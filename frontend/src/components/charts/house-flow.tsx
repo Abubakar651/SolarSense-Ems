@@ -2,7 +2,7 @@
 
 import { useId } from 'react';
 import { cn } from '@/lib/cn';
-import { socColor, type FlowDetailContext, type FlowNodeId } from './flow-details';
+import { FLOW_ACTIVE_KW, socColor, type FlowDetailContext, type FlowNodeId } from './flow-details';
 import { MAX_KW_FOR_SPEED, dashDuration, flowDescription, type FlowValues } from './flow-diagram';
 import { FlowStage, type FlowHotspotDef } from './flow-inspector';
 
@@ -153,10 +153,14 @@ export function HouseFlow({ gridDown = false, detail, ...values }: HouseFlowProp
   } = values;
 
   const clampedSoc = Math.min(Math.max(soc, 0), 100);
+  const solarActive = solarKw >= FLOW_ACTIVE_KW;
   const sunStrength = Math.min(solarKw, MAX_KW_FOR_SPEED) / MAX_KW_FOR_SPEED;
-  const exporting = !gridDown && exportKw > 0 && gridKw === 0;
-  const discharging = dischargeKw > 0 && chargeKw === 0;
-  const batteryActive = chargeKw > 0 || dischargeKw > 0;
+  const importing = !gridDown && gridKw >= FLOW_ACTIVE_KW;
+  const exporting = !gridDown && !importing && exportKw >= FLOW_ACTIVE_KW;
+  const gridActive = importing || exporting;
+  const charging = chargeKw >= FLOW_ACTIVE_KW;
+  const discharging = !charging && dischargeKw >= FLOW_ACTIVE_KW;
+  const batteryActive = charging || discharging;
   const batteryColor = socColor(clampedSoc);
   const litSegments = Math.round(clampedSoc / 10);
 
@@ -166,19 +170,19 @@ export function HouseFlow({ gridDown = false, detail, ...values }: HouseFlowProp
   const offline = detail?.inverter?.source === 'offline';
 
   const batteryValue =
-    chargeKw > 0
+    charging
       ? `+${chargeKw.toFixed(decimals)} kW`
-      : dischargeKw > 0
+      : discharging
         ? `-${dischargeKw.toFixed(decimals)} kW`
         : '0 kW';
-  const batteryStateTag = chargeKw > 0 ? 'Charge' : discharging ? 'Discharge' : 'Idle';
+  const batteryStateTag = charging ? 'Charge' : discharging ? 'Discharge' : 'Idle';
 
   const gridName = gridDown ? 'Grid down' : exporting ? 'Exporting' : 'Grid';
   const gridValue = gridDown
     ? '0 kW'
-    : gridKw > 0
+    : importing
       ? `${gridKw.toFixed(decimals)} kW`
-      : exportKw > 0
+      : exporting
         ? `${exportKw.toFixed(decimals)} kW`
         : 'Idle';
 
@@ -301,10 +305,10 @@ export function HouseFlow({ gridDown = false, detail, ...values }: HouseFlowProp
 
           {/* Celestial indicator: Sun (generating) or subtle Crescent Moon (night) */}
           <g
-            className={cn('hf-sky-orb', solarKw > 0 && 'is-on', isNodeDimmed(activeNode, 'solar') && 'is-dimmed')}
+            className={cn('hf-sky-orb', solarActive && 'is-on', isNodeDimmed(activeNode, 'solar') && 'is-dimmed')}
             transform="translate(556, 56)"
           >
-            {solarKw > 0 ? (
+            {solarActive ? (
               <>
                 <circle
                   r={30 + sunStrength * 10}
@@ -552,7 +556,7 @@ export function HouseFlow({ gridDown = false, detail, ...values }: HouseFlowProp
               <polygon
                 points={quadPoints(0.06, 0.935, 0.14, 0.87)}
                 fill={`url(#${uid}-panel-sheen)`}
-                style={{ opacity: solarKw > 0 ? 0.25 + sunStrength * 0.75 : 0 }}
+                style={{ opacity: solarActive ? 0.25 + sunStrength * 0.75 : 0 }}
               />
             </g>
           </g>
@@ -563,15 +567,15 @@ export function HouseFlow({ gridDown = false, detail, ...values }: HouseFlowProp
             <Conduit
               d="M 289 162 V 194"
               kw={solarKw}
-              on={solarKw > 0}
+              on={solarActive}
               tone="solar"
               dimmed={isConduitDimmed(activeNode, 'solar')}
             />
             {/* 2. Grid Pylon ↔ GoodWe Inverter */}
             <Conduit
               d="M 106 146 Q 138 192 170 214 H 270"
-              kw={gridKw || exportKw}
-              on={!gridDown && (gridKw > 0 || exportKw > 0)}
+              kw={importing ? gridKw : exportKw}
+              on={gridActive}
               reverse={exporting}
               tone={exporting ? 'grid-out' : 'grid-in'}
               dimmed={isConduitDimmed(activeNode, 'grid')}
@@ -580,7 +584,7 @@ export function HouseFlow({ gridDown = false, detail, ...values }: HouseFlowProp
             {/* 3. GoodWe Inverter ↔ LiFePO4 Battery */}
             <Conduit
               d="M 308 220 H 326"
-              kw={chargeKw || dischargeKw}
+              kw={charging ? chargeKw : dischargeKw}
               on={batteryActive}
               reverse={discharging}
               tone={discharging ? 'bat-out' : 'bat-in'}
@@ -590,7 +594,7 @@ export function HouseFlow({ gridDown = false, detail, ...values }: HouseFlowProp
             <Conduit
               d="M 308 205 H 390"
               kw={loadKw}
-              on={loadKw > 0}
+              on={loadKw >= FLOW_ACTIVE_KW}
               tone="home"
               dimmed={isConduitDimmed(activeNode, 'home')}
             />

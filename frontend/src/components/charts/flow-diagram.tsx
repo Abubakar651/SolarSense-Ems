@@ -3,7 +3,7 @@
 import { useId } from 'react';
 import { cn } from '@/lib/cn';
 import { ICON_PATHS, type IconName } from '@/components/ui/icon-paths';
-import { socColor, type FlowDetailContext, type FlowNodeId } from './flow-details';
+import { FLOW_ACTIVE_KW, socColor, type FlowDetailContext, type FlowNodeId } from './flow-details';
 import { FlowStage, type FlowHotspotDef } from './flow-inspector';
 
 export interface FlowValues {
@@ -39,16 +39,20 @@ export function flowDescription({
   exportKw,
   decimals = 1,
 }: FlowValues): string {
+  const charging = chargeKw >= FLOW_ACTIVE_KW;
+  const discharging = !charging && dischargeKw >= FLOW_ACTIVE_KW;
+  const importing = gridKw >= FLOW_ACTIVE_KW;
+  const exporting = !importing && exportKw >= FLOW_ACTIVE_KW;
   const battery =
-    chargeKw > 0
+    charging
       ? `Battery charging ${chargeKw.toFixed(decimals)}`
-      : dischargeKw > 0
+      : discharging
         ? `Battery discharging ${dischargeKw.toFixed(decimals)}`
         : 'Battery idle';
   const grid =
-    gridKw > 0
+    importing
       ? `importing ${gridKw.toFixed(decimals)}`
-      : exportKw > 0
+      : exporting
         ? `exporting ${exportKw.toFixed(decimals)}`
         : 'idle';
   return `Energy flow. Solar produces ${solarKw.toFixed(decimals)} kilowatts. Home uses ${loadKw.toFixed(decimals)}. ${battery}. Grid ${grid}.`;
@@ -196,23 +200,26 @@ export function FlowDiagram({
     soc,
     decimals,
   };
-  const exporting = !gridDown && exportKw > 0 && gridKw === 0;
-  const gridActive = !gridDown && (gridKw > 0 || exportKw > 0);
+  const solarActive = solarKw >= FLOW_ACTIVE_KW;
+  const importing = !gridDown && gridKw >= FLOW_ACTIVE_KW;
+  const exporting = !gridDown && !importing && exportKw >= FLOW_ACTIVE_KW;
+  const gridActive = importing || exporting;
   const gridValue = gridDown
     ? '0 kW'
-    : gridKw > 0
+    : importing
       ? `${gridKw.toFixed(decimals)} kW`
-      : exportKw > 0
+      : exporting
         ? `${exportKw.toFixed(decimals)} kW`
         : 'Idle';
   const gridLabel = gridDown ? 'Grid down' : exporting ? 'Exporting' : 'Grid';
-  const discharging = dischargeKw > 0 && chargeKw === 0;
-  const batteryActive = chargeKw > 0 || dischargeKw > 0;
+  const charging = chargeKw >= FLOW_ACTIVE_KW;
+  const discharging = !charging && dischargeKw >= FLOW_ACTIVE_KW;
+  const batteryActive = charging || discharging;
   const batteryColor = socColor(soc);
   const batteryValue =
-    chargeKw > 0
+    charging
       ? `+${chargeKw.toFixed(decimals)} kW`
-      : dischargeKw > 0
+      : discharging
         ? `-${dischargeKw.toFixed(decimals)} kW`
         : '0 kW';
   const invLed = gridDown
@@ -246,7 +253,7 @@ export function FlowDiagram({
           {/* 4 Hub-routed semantic conduits converging at (220, 130) */}
           <HubLine
             d="M 220 72 V 106"
-            on={solarKw > 0}
+            on={solarActive}
             kw={solarKw}
             tone="solar"
             dimmed={dimmedLine(activeNode, 'solar')}
@@ -255,7 +262,7 @@ export function FlowDiagram({
             d="M 102 130 H 196"
             on={gridActive}
             reverse={exporting}
-            kw={gridKw || exportKw}
+            kw={importing ? gridKw : exportKw}
             tone={exporting ? 'grid-out' : 'grid-in'}
             dimmed={dimmedLine(activeNode, 'grid')}
             cut={gridDown}
@@ -264,13 +271,13 @@ export function FlowDiagram({
             d="M 244 130 H 338"
             on={batteryActive}
             reverse={discharging}
-            kw={chargeKw || dischargeKw}
+            kw={charging ? chargeKw : dischargeKw}
             tone={discharging ? 'bat-out' : 'bat-in'}
             dimmed={dimmedLine(activeNode, 'battery')}
           />
           <HubLine
             d="M 220 154 V 188"
-            on={loadKw > 0}
+            on={loadKw >= FLOW_ACTIVE_KW}
             kw={loadKw}
             tone="home"
             dimmed={dimmedLine(activeNode, 'home')}
@@ -307,7 +314,7 @@ export function FlowDiagram({
             x={220}
             y={42}
             icon="sun"
-            on={solarKw > 0}
+            on={solarActive}
             accent="#f59e0b"
             focused={activeNode === 'solar'}
             dimmed={dimmedLine(activeNode, 'solar')}
@@ -359,7 +366,7 @@ export function FlowDiagram({
             x={220}
             y={218}
             icon="home"
-            on={loadKw > 0}
+            on={loadKw >= FLOW_ACTIVE_KW}
             accent="#1e3a8a"
             focused={activeNode === 'home'}
             dimmed={dimmedLine(activeNode, 'home')}

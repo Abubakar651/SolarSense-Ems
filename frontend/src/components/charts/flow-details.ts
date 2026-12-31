@@ -8,6 +8,8 @@ export interface FlowDetailContext {
     panelCount?: number;
     peakSolarKw?: number;
     peakSolarHour?: number;
+    peakSolarAt?: string | null;
+    peakSolarIsActual?: boolean;
     todayPvKwh?: number;
     pv1Kw?: number | null;
     pv2Kw?: number | null;
@@ -80,24 +82,34 @@ export function computeSelfPoweredPct(loadKw: number, gridKw: number): number {
   return Math.round(Math.max(0, Math.min(100, ((loadKw - gridKw) / loadKw) * 100)));
 }
 
+/** Minimum power (kW) treated as active flow; values below 5 W round to 0.00 kW and show as Idle. */
+export const FLOW_ACTIVE_KW = 0.005;
+
 export function describeActiveRouting(values: FlowValues, gridDown = false): string {
   const { solarKw, chargeKw, dischargeKw = 0, gridKw, exportKw, loadKw } = values;
+  const solarOn = solarKw >= FLOW_ACTIVE_KW;
+  const chargeOn = chargeKw >= FLOW_ACTIVE_KW;
+  const dischargeOn = !chargeOn && dischargeKw >= FLOW_ACTIVE_KW;
+  const gridInOn = gridKw >= FLOW_ACTIVE_KW;
+  const gridOutOn = !gridInOn && exportKw >= FLOW_ACTIVE_KW;
+  const loadOn = loadKw >= FLOW_ACTIVE_KW;
+
   if (gridDown) {
-    if (solarKw > 0 && dischargeKw > 0) return 'Solar + Battery → Home (islanded)';
-    if (solarKw > 0 && chargeKw > 0) return 'Solar → Home + Battery (islanded)';
-    if (solarKw > 0) return 'Solar → Home (islanded)';
-    if (dischargeKw > 0) return 'Battery → Home (islanded)';
+    if (solarOn && dischargeOn) return 'Solar + Battery → Home (islanded)';
+    if (solarOn && chargeOn) return 'Solar → Home + Battery (islanded)';
+    if (solarOn) return 'Solar → Home (islanded)';
+    if (dischargeOn) return 'Battery → Home (islanded)';
     return 'Islanded · Standby';
   }
   const sources: string[] = [];
-  if (solarKw > 0) sources.push('Solar');
-  if (dischargeKw > 0 && chargeKw === 0) sources.push('Battery');
-  if (gridKw > 0) sources.push('Grid');
+  if (solarOn) sources.push('Solar');
+  if (dischargeOn) sources.push('Battery');
+  if (gridInOn) sources.push('Grid');
 
   const sinks: string[] = [];
-  if (loadKw > 0) sinks.push('Home');
-  if (chargeKw > 0) sinks.push('Battery');
-  if (exportKw > 0 && gridKw === 0) sinks.push('Grid');
+  if (loadOn) sinks.push('Home');
+  if (chargeOn) sinks.push('Battery');
+  if (gridOutOn) sinks.push('Grid');
 
   if (sources.length === 0) return 'Standby · No active flow';
   if (sinks.length === 0) return `${sources.join(' + ')} · Idle`;
@@ -125,7 +137,7 @@ export function buildNodePopoverData(
       const rated = s?.ratedKwp ?? DEFAULT_RATED_KWP;
       const panels = s?.panelCount ?? DEFAULT_PANEL_COUNT;
       const pct = rated > 0 ? Math.min(100, Math.round((values.solarKw / rated) * 100)) : 0;
-      const active = values.solarKw > 0;
+      const active = values.solarKw >= FLOW_ACTIVE_KW;
       const rows: FlowPopoverRow[] = [
         { label: 'Live output', value: kwFmt(values.solarKw) },
         { label: 'Array capacity', value: `${pct}% of ${rated.toFixed(2)} kWp` },
@@ -136,9 +148,14 @@ export function buildNodePopoverData(
           value: `PV1 ${s.pv1Kw.toFixed(2)} · PV2 ${s.pv2Kw.toFixed(2)} kW`,
         });
       }
-      if (s?.peakSolarKw != null && s?.peakSolarHour != null) {
+      if (s?.peakSolarIsActual && s.peakSolarKw != null && s.peakSolarAt) {
         rows.push({
           label: 'Day peak',
+          value: `${s.peakSolarKw.toFixed(2)} kW at ${s.peakSolarAt}`,
+        });
+      } else if (s?.peakSolarKw != null && s?.peakSolarHour != null) {
+        rows.push({
+          label: 'Forecast peak',
           value: `${s.peakSolarKw.toFixed(1)} kW at ${pad2(s.peakSolarHour)}:00`,
         });
       }
@@ -165,8 +182,8 @@ export function buildNodePopoverData(
       const nightPct = b?.nocturnalReservePct ?? DEFAULT_NIGHT_RESERVE_PCT;
       const storedKwh = Math.max(0, Math.min(capacity, (values.soc / 100) * capacity));
       const usableKwh = Math.max(0, storedKwh - floorKwh);
-      const charging = values.chargeKw > 0;
-      const discharging = (values.dischargeKw ?? 0) > 0 && !charging;
+      const charging = values.chargeKw >= FLOW_ACTIVE_KW;
+      const discharging = (values.dischargeKw ?? 0) >= FLOW_ACTIVE_KW && !charging;
       const flowText = charging
         ? `Charging +${kwFmt(values.chargeKw)}`
         : discharging
@@ -212,8 +229,8 @@ export function buildNodePopoverData(
 
     case 'grid': {
       const g = detail?.grid;
-      const importing = !gridDown && values.gridKw > 0;
-      const exporting = !gridDown && values.exportKw > 0 && values.gridKw === 0;
+      const importing = !gridDown && values.gridKw >= FLOW_ACTIVE_KW;
+      const exporting = !gridDown && !importing && values.exportKw >= FLOW_ACTIVE_KW;
       const badge = gridDown
         ? { text: 'Grid down', tone: 'bad' as const }
         : exporting

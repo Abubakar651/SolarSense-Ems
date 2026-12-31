@@ -68,7 +68,7 @@ class SEMSCloudConfig:
     login_url: str = _DEFAULT_LOGIN_URL
     api_base: str = _DEFAULT_API_BASE
     timeout_seconds: float = 12.0
-    cache_ttl_seconds: float = 30.0
+    cache_ttl_seconds: float = 12.0
 
 
 _GRID_LOSS_CODES = frozenset({"E-G3-0-0"})

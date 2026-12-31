@@ -5,7 +5,14 @@ import { energyMock } from '@/services/repositories/energy/energy.mock';
 import { curveFromPlan } from '@/services/repositories/energy/day-curve';
 import { inverterMock } from '@/services/repositories/inverter/inverter.mock';
 import type { InverterLive, InverterReading } from '@/types/domain/inverter';
-import { dashboardSnapshot, dayFacts, forecastNote } from './view-model';
+import {
+  buildDashboardFlowDetail,
+  dashboardSnapshot,
+  dayFacts,
+  forecastNote,
+  savedTodaySummary,
+  solarPeakSummary,
+} from './view-model';
 
 const plan = readyPlan(await energyMock.getDayPlan());
 const at = (hour: number, minute = 0) => dashboardSnapshot(plan, { hour, minute });
@@ -228,5 +235,125 @@ describe('forecastNote', () => {
     expect(forecastNote({ ...plan, initialSocAssumed: true })).toBe(
       'Starting battery level assumed (no reading near midnight).',
     );
+  });
+});
+
+describe('savedTodaySummary & FLOW_ACTIVE_KW deadband', () => {
+  it('shows live so-far PKR savings and projected EOD subtitle when live telemetry is available', () => {
+    const livePlan = { ...plan, isSample: false };
+    const summary = savedTodaySummary(livePlan, { hour: 16, minute: 0 }, {
+      date: '2026-12-31',
+      as_of: '16:00',
+      source: 'hybrid',
+      is_live: true,
+      saved_so_far_pkr: '412.50',
+      peak_avoided_kwh: '0.000',
+      peak_rate_pkr: '63.88',
+      peak_savings_pkr: '0.00',
+      off_peak_avoided_kwh: '3.900',
+      off_peak_rate_pkr: '49.34',
+      off_peak_savings_pkr: '192.43',
+      export_kwh: '8.000',
+      export_rate_pkr: '27.00',
+      export_savings_pkr: '216.00',
+      self_used_kwh: '3.900',
+      solar_kwh: '12.500',
+      load_kwh: '6.200',
+      import_kwh: '2.300',
+      peak_start_hour: 17,
+      peak_end_hour: 21,
+      hourly_actuals: {
+        solar_kw: Array.from({ length: 24 }, () => null),
+        load_kw: Array.from({ length: 24 }, () => null),
+        soc_pct: Array.from({ length: 24 }, () => null),
+        grid_import_kw: Array.from({ length: 24 }, () => null),
+        grid_export_kw: Array.from({ length: 24 }, () => null),
+      },
+    });
+    expect(summary.isLive).toBe(true);
+    expect(summary.headlinePkr).toBeCloseTo(412.5, 2);
+    expect(summary.subtitle).toContain('Projected EOD PKR');
+    expect(summary.subtitle).toContain('Self-used 3.9 kWh');
+    expect(summary.subtitle).toContain('Export 8.0 kWh');
+
+    const fallback = savedTodaySummary(livePlan, { hour: 16, minute: 0 }, null);
+    expect(fallback.isLive).toBe(false);
+    expect(fallback.headlinePkr).toBeCloseTo(dayFacts(livePlan).savedTodayPkr, 2);
+  });
+
+  it('omits sub-5W export noise from flowSummary', () => {
+    const snap = dashboardSnapshot(
+      plan,
+      { hour: 12, minute: 0 },
+      reading({ gridActivePowerW: 3, batteryPowerW: 2 }),
+    );
+    expect(snap.flowSummary).not.toContain('exported to the grid');
+    expect(snap.batterySub).not.toContain('Charging at 0.00 kW');
+  });
+
+  it('prefers live 1-min peak PV in solarPeakSummary and Solar popover detail with forecast fallback', () => {
+    const livePlan = { ...plan, isSample: false };
+    const liveReading = reading({
+      totalPvPowerW: 0,
+      houseConsumptionW: 600,
+      batteryPowerW: 0,
+      gridActivePowerW: -600,
+      batterySocPct: 81,
+      isBlackout: false,
+    });
+    const snap = dashboardSnapshot(livePlan, { hour: 17, minute: 15 }, liveReading);
+    const facts = dayFacts(livePlan);
+    const liveSavings = {
+      date: '2026-12-31',
+      as_of: '17:15',
+      source: 'hybrid' as const,
+      is_live: true,
+      saved_so_far_pkr: '535.78',
+      peak_avoided_kwh: '0.000',
+      peak_rate_pkr: '63.88',
+      peak_savings_pkr: '0.00',
+      off_peak_avoided_kwh: '6.600',
+      off_peak_rate_pkr: '49.34',
+      off_peak_savings_pkr: '325.64',
+      export_kwh: '8.300',
+      export_rate_pkr: '25.32',
+      export_savings_pkr: '210.14',
+      self_used_kwh: '6.600',
+      solar_kwh: '18.063',
+      load_kwh: '10.000',
+      import_kwh: '3.400',
+      peak_start_hour: 17,
+      peak_end_hour: 21,
+      peak_solar_kw: 4.34,
+      peak_solar_at: '12:11',
+      hourly_actuals: {
+        solar_kw: Array.from({ length: 24 }, () => null),
+        load_kw: Array.from({ length: 24 }, () => null),
+        soc_pct: Array.from({ length: 24 }, () => null),
+        grid_import_kw: Array.from({ length: 24 }, () => null),
+        grid_export_kw: Array.from({ length: 24 }, () => null),
+      },
+    };
+    const actualPeak = solarPeakSummary(livePlan, liveSavings);
+    expect(actualPeak).toEqual({ kw: 4.34, timeLabel: '12:11', isActual: true });
+    const actualDetail = buildDashboardFlowDetail(
+      livePlan,
+      { hour: 17, minute: 15 },
+      liveReading,
+      snap,
+      facts,
+      liveSavings,
+    );
+    expect(actualDetail.solar?.peakSolarKw).toBe(4.34);
+    expect(actualDetail.solar?.peakSolarAt).toBe('12:11');
+    expect(actualDetail.solar?.peakSolarIsActual).toBe(true);
+
+    const fallbackPeak = solarPeakSummary(livePlan, {
+      ...liveSavings,
+      peak_solar_kw: null,
+      peak_solar_at: null,
+    });
+    expect(fallbackPeak.isActual).toBe(false);
+    expect(fallbackPeak.kw).toBe(facts.peakSolar.kw);
   });
 });

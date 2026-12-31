@@ -1,7 +1,8 @@
 'use server';
 
 import { attempt, fail, ok, text, type ActionResult } from '@/services/http/action-result';
-import { apiFetch } from '@/services/http/client';
+import { apiFetch, apiGet } from '@/services/http/client';
+import type { TodaySavingsDto } from '@/services/http/dto';
 import { usingMocks } from '@/services/mode';
 import { getServices } from '@/services';
 import type { InverterReading } from '@/types/domain/inverter';
@@ -76,6 +77,16 @@ const PRESERVED_VISION_ERRORS = new Set([
 /** Polled by the dashboard so the "now" tiles follow the inverter. An unreachable inverter comes back as offline. */
 export async function readInverterAction(): Promise<InverterReading> {
   return getServices().inverter.getLive();
+}
+
+/** Polled by the dashboard to keep live so-far ToU savings and Chart actuals fresh. */
+export async function readTodaySavingsAction(): Promise<TodaySavingsDto | null> {
+  if (usingMocks()) return null;
+  try {
+    return await apiGet<TodaySavingsDto>('/api/insights/today-savings');
+  } catch {
+    return null;
+  }
 }
 
 /** Sends one captured video frame (data:image/* URL) to POST /api/vision/inspect for EfficientNet-B2 classification. */

@@ -12,6 +12,7 @@ import type {
   OutageHistoryDto,
   RainForecastDto,
   SoilingHistoryDto,
+  TodaySavingsDto,
 } from '../http/dto';
 import type { SoilingInput } from './panels/panels.mock';
 
@@ -131,6 +132,13 @@ export const fetchLiveWeather = cache(async (): Promise<LiveWeatherDto | null> =
 export const fetchBackupEstimate = cache(async (): Promise<BackupEstimateDto | null> => {
   try {
     return await apiGet<BackupEstimateDto>('/api/insights/backup-estimate');
+  } catch {
+    return null;
+  }
+});
+export const fetchTodaySavings = cache(async (): Promise<TodaySavingsDto | null> => {
+  try {
+    return await apiGet<TodaySavingsDto>('/api/insights/today-savings');
   } catch {
     return null;
   }

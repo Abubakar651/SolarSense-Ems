@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { cn } from '@/lib/cn';
 import {
+  FLOW_ACTIVE_KW,
   buildNodePopoverData,
   type FlowDetailContext,
   type FlowNodeId,
@@ -116,18 +117,23 @@ function ariaSummary(id: FlowNodeId, values: FlowValues, gridDown: boolean): str
     case 'solar':
       return `Inspect Solar details: ${values.solarKw.toFixed(d)} kW`;
     case 'battery': {
-      const state =
-        values.chargeKw > 0
-          ? `charging ${values.chargeKw.toFixed(d)} kW`
-          : (values.dischargeKw ?? 0) > 0
-            ? `discharging ${(values.dischargeKw ?? 0).toFixed(d)} kW`
-            : 'idle';
+      const charging = values.chargeKw >= FLOW_ACTIVE_KW;
+      const discharging = !charging && (values.dischargeKw ?? 0) >= FLOW_ACTIVE_KW;
+      const state = charging
+        ? `charging ${values.chargeKw.toFixed(d)} kW`
+        : discharging
+          ? `discharging ${(values.dischargeKw ?? 0).toFixed(d)} kW`
+          : 'idle';
       return `Inspect Battery details: ${values.soc}%, ${state}`;
     }
     case 'grid': {
       if (gridDown) return 'Inspect Grid details: Grid down';
-      if (values.gridKw > 0) return `Inspect Grid details: importing ${values.gridKw.toFixed(d)} kW`;
-      if (values.exportKw > 0) return `Inspect Grid details: exporting ${values.exportKw.toFixed(d)} kW`;
+      if (values.gridKw >= FLOW_ACTIVE_KW) {
+        return `Inspect Grid details: importing ${values.gridKw.toFixed(d)} kW`;
+      }
+      if (values.exportKw >= FLOW_ACTIVE_KW) {
+        return `Inspect Grid details: exporting ${values.exportKw.toFixed(d)} kW`;
+      }
       return 'Inspect Grid details: idle';
     }
     case 'home':

@@ -346,7 +346,7 @@ def compute_backup_estimate(
     solar_offset_active = bool(live_solar_kw is not None and live_solar_kw > 0.15)
     solar_note = " · +solar" if solar_offset_active else ""
     basis_label = (
-        f"{range_label} · {profile.season} blackout avg {profile.median_kw:.2f} kW · {soc_int}% SoC{solar_note}"
+        f"{range_label} · {profile.season} avg {profile.median_kw:.2f} kW{solar_note}"
     )
 
     return BackupEstimateOut(

@@ -18,6 +18,9 @@
   border-bottom: 0;
   padding-bottom: 0;
 }
+.list p a {
+  white-space: nowrap;
+}
 /* Unread alerts are clickable rows, so they need a visible keyboard focus ring. */
 .list li[role='button']:focus-visible {
   outline: 2px solid var(--primary);

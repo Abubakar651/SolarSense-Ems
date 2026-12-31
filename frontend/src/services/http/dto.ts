@@ -172,6 +172,53 @@ export interface BackupEstimateDto {
   solar_offset_active: boolean;
 }
 
+/** Hourly actuals merged from SEMS+ curve and local inverter_samples (00:00..now). */
+export interface TodayHourlyActualsDto {
+  solar_kw: (number | null)[];
+  load_kw: (number | null)[];
+  soc_pct: (number | null)[];
+  grid_import_kw: (number | null)[];
+  grid_export_kw: (number | null)[];
+}
+
+/** Raw un-averaged intraday reading (5-min cadence + exact 1-min peaks & latest Now point). */
+export interface TodayIntradayPointDto {
+  time: string;
+  minute_of_day: number;
+  solar_kw: number;
+  load_kw: number;
+  grid_import_kw: number;
+  soc_pct: number | null;
+}
+
+/** GET /api/insights/today-savings: Exact Decimal live so-far ToU savings + hourly/intraday actuals. */
+export interface TodaySavingsDto {
+  date: string;
+  as_of: string;
+  source: 'live_samples' | 'sems_curve' | 'hybrid' | 'unavailable';
+  is_live: boolean;
+  saved_so_far_pkr: string;
+  peak_avoided_kwh: string;
+  peak_rate_pkr: string;
+  peak_savings_pkr: string;
+  off_peak_avoided_kwh: string;
+  off_peak_rate_pkr: string;
+  off_peak_savings_pkr: string;
+  export_kwh: string;
+  export_rate_pkr: string;
+  export_savings_pkr: string;
+  self_used_kwh: string;
+  solar_kwh: string;
+  load_kwh: string;
+  import_kwh: string;
+  peak_start_hour: number;
+  peak_end_hour: number;
+  peak_solar_kw?: number | null;
+  peak_solar_at?: string | null;
+  hourly_actuals: TodayHourlyActualsDto;
+  intraday_actuals?: TodayIntradayPointDto[];
+}
+
 /** GET /api/weather: Live Lahore weather (Open-Meteo primary, GoodWe SEMS+ fallback). */
 export interface LiveWeatherDto {
   location: string;

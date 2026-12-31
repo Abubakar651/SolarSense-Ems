@@ -1,7 +1,8 @@
 import { realBackupEstimate } from '@/lib/backup-hours';
 import { todayInKarachi } from '@/lib/freshness';
-import { pad } from '@/lib/format';
-import type { FlowDetailContext } from '@/components/charts/flow-details';
+import { fmt, pad } from '@/lib/format';
+import { FLOW_ACTIVE_KW, type FlowDetailContext } from '@/components/charts/flow-details';
+import type { TodaySavingsDto } from '@/services/http/dto';
 import type { ClockTime, DayPlan } from '@/types/domain/energy';
 import type { InverterReading } from '@/types/domain/inverter';
 
@@ -76,16 +77,20 @@ function measuredNow(reading: Extract<InverterReading, { status: 'online' }>): P
 
 function flowSummaryOf(p: PowerNow, source: NowSource): string {
   const d = source === 'live' ? 2 : 1;
-  const lead =
-    p.solarKw > 0
-      ? `Solar ${p.solarKw.toFixed(d)} kW is powering your home (${p.loadKw.toFixed(d)} kW)`
-      : `Home is using ${p.loadKw.toFixed(d)} kW with no solar output`;
+  const solarOn = p.solarKw >= FLOW_ACTIVE_KW;
+  const chargeOn = p.chargeKw >= FLOW_ACTIVE_KW;
+  const dischargeOn = !chargeOn && p.dischargeKw >= FLOW_ACTIVE_KW;
+  const gridInOn = p.gridKw >= FLOW_ACTIVE_KW;
+  const gridOutOn = !gridInOn && p.exportKw >= FLOW_ACTIVE_KW;
+  const lead = solarOn
+    ? `Solar ${p.solarKw.toFixed(d)} kW is powering your home (${p.loadKw.toFixed(d)} kW)`
+    : `Home is using ${p.loadKw.toFixed(d)} kW with no solar output`;
   return (
     lead +
-    (p.chargeKw > 0 ? ` and charging the battery (${p.chargeKw.toFixed(d)} kW)` : '') +
-    (p.dischargeKw > 0 ? `, with the battery supplying ${p.dischargeKw.toFixed(d)} kW` : '') +
-    (p.exportKw > 0 ? `, with ${p.exportKw.toFixed(d)} kW exported to the grid` : '') +
-    (p.gridKw > 0
+    (chargeOn ? ` and charging the battery (${p.chargeKw.toFixed(d)} kW)` : '') +
+    (dischargeOn ? `, with the battery supplying ${p.dischargeKw.toFixed(d)} kW` : '') +
+    (gridOutOn ? `, with ${p.exportKw.toFixed(d)} kW exported to the grid` : '') +
+    (gridInOn
       ? `, with ${p.gridKw.toFixed(d)} kW coming from the grid`
       : '. No grid power is being used') +
     '.'
@@ -94,12 +99,12 @@ function flowSummaryOf(p: PowerNow, source: NowSource): string {
 
 function batterySubOf(p: PowerNow, source: NowSource): string {
   const d = source === 'live' ? 2 : 1;
-  if (p.chargeKw > 0) {
+  if (p.chargeKw >= FLOW_ACTIVE_KW) {
     return source === 'live'
       ? `Charging at ${p.chargeKw.toFixed(d)} kW`
       : `Charging at ${p.chargeKw.toFixed(d)} kW from solar`;
   }
-  if (p.dischargeKw > 0) return `Powering your home at ${p.dischargeKw.toFixed(d)} kW`;
+  if (p.dischargeKw >= FLOW_ACTIVE_KW) return `Powering your home at ${p.dischargeKw.toFixed(d)} kW`;
   return p.soc >= 100 ? 'Full. Ready for peak hours' : 'Idle';
 }
 
@@ -187,18 +192,68 @@ export interface DayFacts {
 const inPeak = (plan: DayPlan, hour: number) =>
   hour >= plan.peakStartHour && hour < plan.peakEndHour;
 
+/** Savings (PKR) earned by the plan during one clock hour. */
+function planHourSavingsPkr(plan: DayPlan, hour: number): number {
+  const { peakPkr, offPeakPkr, exportPkr } = plan.tariff;
+  const rate = inPeak(plan, hour) ? peakPkr : offPeakPkr;
+  const load = plan.load[hour] as number;
+  const exportKw = plannedExportKw(plan, hour);
+  return (load - (plan.grid[hour] as number)) * rate + exportKw * exportPkr;
+}
+
+/** Planned savings (PKR) remaining from `now` until midnight, prorating the current hour. */
+export function remainingPlanSavingsPkr(plan: DayPlan, now: ClockTime): number {
+  let remaining = 0;
+  const len = plan.solar.length;
+  for (let hour = now.hour; hour < len; hour++) {
+    const frac = hour === now.hour ? Math.max(0, 60 - now.minute) / 60 : 1;
+    remaining += planHourSavingsPkr(plan, hour) * frac;
+  }
+  return remaining;
+}
+
+export interface SavedTodaySummary {
+  headlinePkr: number;
+  subtitle: string;
+  isLive: boolean;
+}
+
+/**
+ * Headline and subtitle for the dashboard "Saved today" KPI card.
+ * Uses exact Decimal live so-far ToU savings when available, with projected EOD in the subtitle.
+ */
+export function savedTodaySummary(
+  plan: DayPlan,
+  now: ClockTime,
+  todaySavings: TodaySavingsDto | null,
+): SavedTodaySummary {
+  if (!plan.isSample && todaySavings?.is_live) {
+    const headlinePkr = Number(todaySavings.saved_so_far_pkr);
+    const projectedEodPkr = headlinePkr + remainingPlanSavingsPkr(plan, now);
+    const selfUsed = Number(todaySavings.self_used_kwh);
+    const exported = Number(todaySavings.export_kwh);
+    const exportPart = exported > 0 ? ` · Export ${exported.toFixed(1)} kWh` : '';
+    return {
+      headlinePkr,
+      subtitle: `Projected EOD PKR ${fmt(projectedEodPkr)} · Self-used ${selfUsed.toFixed(1)} kWh${exportPart}`,
+      isLive: true,
+    };
+  }
+  return {
+    headlinePkr: dayFacts(plan).savedTodayPkr,
+    subtitle: plan.isSample ? 'vs no solar or battery' : 'Planned full-day savings',
+    isLive: false,
+  };
+}
+
 /**
  * Savings are the grid energy the plan avoids (usage minus grid import, at that hour's rate)
  * plus the solar left over after the home and battery, credited at the export rate.
  */
 export function dayFacts(plan: DayPlan): DayFacts {
-  const { peakPkr, offPeakPkr, exportPkr } = plan.tariff;
   let savedTodayPkr = 0;
   for (let hour = 0; hour < plan.solar.length; hour++) {
-    const rate = inPeak(plan, hour) ? peakPkr : offPeakPkr;
-    const load = plan.load[hour] as number;
-    const exportKw = plannedExportKw(plan, hour);
-    savedTodayPkr += (load - (plan.grid[hour] as number)) * rate + exportKw * exportPkr;
+    savedTodayPkr += planHourSavingsPkr(plan, hour);
   }
 
   const peakKw = Math.max(...plan.solar);
@@ -209,6 +264,41 @@ export function dayFacts(plan: DayPlan): DayFacts {
   };
 }
 
+export interface SolarPeakSummary {
+  kw: number;
+  timeLabel: string;
+  isActual: boolean;
+}
+
+/**
+ * Dynamic today's PV peak: prefers the true instantaneous 1-min peak from live
+ * SEMS+ / logged telemetry, falling back to the plan's hourly forecast peak.
+ */
+export function solarPeakSummary(
+  plan: DayPlan,
+  todaySavings: TodaySavingsDto | null = null,
+): SolarPeakSummary {
+  if (
+    !plan.isSample &&
+    todaySavings?.is_live &&
+    todaySavings.peak_solar_kw != null &&
+    todaySavings.peak_solar_kw > 0 &&
+    todaySavings.peak_solar_at
+  ) {
+    return {
+      kw: todaySavings.peak_solar_kw,
+      timeLabel: todaySavings.peak_solar_at,
+      isActual: true,
+    };
+  }
+  const { peakSolar } = dayFacts(plan);
+  return {
+    kw: peakSolar.kw,
+    timeLabel: `${pad(peakSolar.hour)}:00`,
+    isActual: false,
+  };
+}
+
 /** Rich telemetry context for the interactive Energy Flow popovers on /dashboard. */
 export function buildDashboardFlowDetail(
   plan: DayPlan,
@@ -216,8 +306,10 @@ export function buildDashboardFlowDetail(
   reading: InverterReading | null,
   snap: DashboardSnapshot,
   facts: DayFacts,
+  todaySavings: TodaySavingsDto | null = null,
 ): FlowDetailContext {
   const live = reading?.status === 'online' ? reading.data : null;
+  const solarPeak = solarPeakSummary(plan, todaySavings);
   const isPeak = inPeak(plan, now.hour);
   const activeRatePkr = isPeak ? plan.tariff.peakPkr : plan.tariff.offPeakPkr;
   const updatedAt =
@@ -229,8 +321,10 @@ export function buildDashboardFlowDetail(
     solar: {
       ratedKwp: 7.02,
       panelCount: 12,
-      peakSolarKw: facts.peakSolar.kw,
+      peakSolarKw: solarPeak.kw,
       peakSolarHour: facts.peakSolar.hour,
+      peakSolarAt: solarPeak.isActual ? solarPeak.timeLabel : null,
+      peakSolarIsActual: solarPeak.isActual,
       todayPvKwh: live?.todayPvKwh,
       pv1Kw: live ? live.pv1PowerW / 1000 : null,
       pv2Kw: live ? live.pv2PowerW / 1000 : null,

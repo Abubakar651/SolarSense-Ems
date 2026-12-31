@@ -1,12 +1,20 @@
 import type { Metadata } from 'next';
 import { attentionItems } from '@/features/dashboard/attention';
-import { readInverterAction, inspectVideoFrameAction } from '@/features/dashboard/actions';
+import {
+  inspectVideoFrameAction,
+  readInverterAction,
+  readTodaySavingsAction,
+} from '@/features/dashboard/actions';
 import { DashboardLive } from '@/features/dashboard/components/dashboard-live';
 import { zeroDayPlan } from '@/features/dashboard/view-model';
 import { CollectingBadge } from '@/features/history/components/collecting-badge';
 import { firstName, greetingForHour, hourInKarachi } from '@/features/dashboard/greeting';
 import { getServices } from '@/services';
-import { fetchBackupEstimate, fetchLiveWeather } from '@/services/repositories/insights.http';
+import {
+  fetchBackupEstimate,
+  fetchLiveWeather,
+  fetchTodaySavings,
+} from '@/services/repositories/insights.http';
 
 export const metadata: Metadata = { title: 'Dashboard' };
 
@@ -15,14 +23,16 @@ const PLAN_UNAVAILABLE_MESSAGE =
 
 export default async function DashboardPage() {
   const { account, energy, panels, outage, inverter } = getServices();
-  const [user, planResult, soiling, outageData, weather, backupEstimate] = await Promise.all([
-    account.getMe(),
-    energy.getDayPlan(),
-    panels.getSoiling(),
-    outage.getOutage(),
-    fetchLiveWeather(),
-    fetchBackupEstimate(),
-  ]);
+  const [user, planResult, soiling, outageData, weather, backupEstimate, todaySavings] =
+    await Promise.all([
+      account.getMe(),
+      energy.getDayPlan(),
+      panels.getSoiling(),
+      outage.getOutage(),
+      fetchLiveWeather(),
+      fetchBackupEstimate(),
+      fetchTodaySavings(),
+    ]);
   const title = `${greetingForHour(hourInKarachi(new Date()))}, ${firstName(user.name)}`;
   const ready = planResult.status === 'ready';
   const plan = ready ? planResult.plan : zeroDayPlan();
@@ -40,6 +50,8 @@ export default async function DashboardPage() {
         headerTitle={title}
         weather={weather}
         backupEstimate={backupEstimate}
+        initialTodaySavings={todaySavings}
+        readTodaySavings={readTodaySavingsAction}
         headerExtra={
           !ready ? (
             <CollectingBadge

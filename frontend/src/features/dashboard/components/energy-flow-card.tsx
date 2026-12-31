@@ -24,6 +24,7 @@ export function EnergyFlowCard({
   const [view, setView] = useState<'house' | 'diagram'>('house');
   const decimals = snap.source === 'live' ? 2 : 1;
   const gridDown = snap.grid.tone === 'bad';
+  const updatedAt = snap.source === 'live' ? detail?.inverter?.updatedAt : undefined;
 
   return (
     <div className="card">
@@ -32,7 +33,9 @@ export function EnergyFlowCard({
         subtitle={
           snap.source === 'offline'
             ? 'Inverter offline. Showing the planned flow for this hour'
-            : 'Where your power is going right now'
+            : updatedAt
+              ? `Where your power is going right now · Updated ${updatedAt}`
+              : 'Where your power is going right now'
         }
         action={
           <div className="row">

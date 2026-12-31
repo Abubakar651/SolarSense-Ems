@@ -3,12 +3,12 @@
 import { useEffect, useState } from 'react';
 import type { InverterReading } from '@/types/domain/inverter';
 
-const POLL_MS = 30_000;
+const POLL_MS = 15_000;
 const UNREADABLE: InverterReading = { status: 'offline', message: 'The inverter reading failed.' };
 
 /**
- * The latest inverter reading, refreshed every 30 s while the tab is visible. A failed poll counts
- * as offline. Null (sample data) never polls.
+ * The latest inverter reading, refreshed every 15 s while the tab is visible and immediately when
+ * returning to the tab (`visibilitychange`). A failed poll counts as offline. Null (sample data) never polls.
  */
 export function useInverterReading(
   initial: InverterReading | null,
@@ -18,16 +18,30 @@ export function useInverterReading(
   useEffect(() => {
     if (initial === null) return;
     let active = true;
-    const timer = window.setInterval(() => {
-      if (document.hidden) return;
+    let inFlight = false;
+    const refresh = () => {
+      if (document.hidden || inFlight) return;
+      inFlight = true;
       read().then(
-        (next) => active && setReading(next),
-        () => active && setReading(UNREADABLE),
+        (next) => {
+          inFlight = false;
+          if (active) setReading(next);
+        },
+        () => {
+          inFlight = false;
+          if (active) setReading(UNREADABLE);
+        },
       );
-    }, POLL_MS);
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) refresh();
+    };
+    const timer = window.setInterval(refresh, POLL_MS);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       active = false;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [initial, read]);
   return reading;
